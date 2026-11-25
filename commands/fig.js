@@ -51,7 +51,7 @@ export async function run(ctx) {
       type: 'full',
       quality: 80,
       pack: 'COMUNIDADE DEV',
-      author: 'Bot',
+      author: '@davhdpacheco',
     });
 
     // Envia a figurinha citando a mensagem de quem pediu
