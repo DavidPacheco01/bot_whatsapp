@@ -13,7 +13,13 @@ yarn-error.log*
 
 # Variáveis de ambiente
 .env
-.env.local
+.env.*
+!.env.example
+
+# Temporary media
+tmp/
+tmp-*/
+bot-zap-*
 
 # Build / cache
 .dist/

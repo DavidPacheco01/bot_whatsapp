@@ -1,193 +1,100 @@
-/**
- * tests/messageParser.test.js
- * Testes unitários para src/utils/messageParser.js usando node:test e node:assert.
- */
-
 import { test } from 'node:test';
-import assert from 'node:assert';
+import assert from 'node:assert/strict';
 import * as parser from '../src/utils/messageParser.js';
 
-test('obterTexto extrai conversation', () => {
-  const msg = { conversation: 'ola mundo' };
-  assert.strictEqual(parser.obterTexto(msg), 'ola mundo');
+test('unwrapMessage unwraps ephemeral and nested viewOnce content', () => {
+  const inner = { imageMessage: { caption: '!fig' } };
+  const wrapped = { ephemeralMessage: { message: { viewOnceMessageV2: { message: inner } } } };
+  assert.equal(parser.unwrapMessage(wrapped), inner);
+  assert.equal(parser.obterTexto(wrapped), '!fig');
+  assert.equal(parser.obterMediaDireta(wrapped), inner);
 });
 
-test('obterTexto extrai extendedTextMessage.text', () => {
-  const msg = { extendedTextMessage: { text: 'texto estendido' } };
-  assert.strictEqual(parser.obterTexto(msg), 'texto estendido');
+test('obterTexto reads conversation, extended text and media captions', () => {
+  assert.equal(parser.obterTexto({ conversation: ' hello ' }), 'hello');
+  assert.equal(parser.obterTexto({ extendedTextMessage: { text: '!fig' } }), '!fig');
+  assert.equal(parser.obterTexto({ imageMessage: { caption: '!s' } }), '!s');
+  assert.equal(parser.obterTexto({ videoMessage: { caption: '!sticker' } }), '!sticker');
+  assert.equal(parser.obterTexto({ documentMessage: { caption: 'document' } }), 'document');
+  assert.equal(parser.obterTexto(null), '');
 });
 
-test('obterTexto extrai imageMessage.caption', () => {
-  const msg = { imageMessage: { caption: '!fig' } };
-  assert.strictEqual(parser.obterTexto(msg), '!fig');
+test('normalizarTexto removes one or many numeric and lid mentions', () => {
+  assert.equal(parser.normalizarTexto('@279594586349745 !fig'), '!fig');
+  assert.equal(parser.normalizarTexto('@123456789@lid !fig'), '!fig');
+  assert.equal(parser.normalizarTexto('@Bot1 @Bot2\n!fig arg'), '!fig arg');
+  assert.equal(parser.normalizarTexto('!fig @123'), '!fig @123');
+  assert.equal(parser.normalizarTexto(null), '');
 });
 
-test('obterTexto extrai videoMessage.caption', () => {
-  const msg = { videoMessage: { caption: '!figurinha' } };
-  assert.strictEqual(parser.obterTexto(msg), '!figurinha');
+test('extrairComando normalizes trigger and preserves args', () => {
+  assert.deepEqual(parser.extrairComando('!FIG one two'), { gatilho: 'fig', args: ['one', 'two'] });
+  assert.equal(parser.extrairComando('hello !fig'), null);
+  assert.equal(parser.extrairComando('!'), null);
 });
 
-test('obterTexto retorna string vazia para mensagem indefinida', () => {
-  assert.strictEqual(parser.obterTexto(undefined), '');
-  assert.strictEqual(parser.obterTexto(null), '');
-});
-
-test('normalizarTexto remove menção inicial @numero', () => {
-  assert.strictEqual(
-    parser.normalizarTexto('@279594586349745 !fig'),
-    '!fig'
-  );
-});
-
-test('normalizarTexto remove menção com DDI', () => {
-  assert.strictEqual(
-    parser.normalizarTexto('@5541999999999 !figurinha arg1'),
-    '!figurinha arg1'
-  );
-});
-
-test('normalizarTexto não altera texto sem menção', () => {
-  assert.strictEqual(parser.normalizarTexto('!fig'), '!fig');
-});
-
-test('normalizarTexto retorna vazio para entrada indefinida', () => {
-  assert.strictEqual(parser.normalizarTexto(undefined), '');
-  assert.strictEqual(parser.normalizarTexto(null), '');
-});
-
-test('obterMediaDireta retorna mensagem com imageMessage', () => {
-  const msg = { imageMessage: { caption: '!fig' } };
-  assert.strictEqual(parser.obterMediaDireta(msg), msg);
-});
-
-test('obterMediaDireta retorna mensagem com videoMessage', () => {
-  const msg = { videoMessage: { caption: '!fig' } };
-  assert.strictEqual(parser.obterMediaDireta(msg), msg);
-});
-
-test('obterMediaDireta retorna null para mensagem sem mídia', () => {
-  const msg = { conversation: 'apenas texto' };
-  assert.strictEqual(parser.obterMediaDireta(msg), null);
-});
-
-test('obterQuoted retorna quotedMessage de extendedTextMessage', () => {
-  const quoted = { imageMessage: { caption: '!fig' } };
-  const msg = {
-    extendedTextMessage: { contextInfo: { quotedMessage: quoted } },
+test('obterQuoted unwraps quoted ephemeral media', () => {
+  const image = { imageMessage: { mimetype: 'image/jpeg' } };
+  const message = {
+    extendedTextMessage: {
+      contextInfo: { quotedMessage: { ephemeralMessage: { message: image } } },
+    },
   };
-  assert.strictEqual(parser.obterQuoted(msg), quoted);
+  assert.equal(parser.obterQuoted(message), image);
+  assert.equal(parser.temMediaValida(parser.obterQuoted(message)), true);
 });
 
-test('obterQuoted retorna quotedMessage de contextInfo direto', () => {
-  const quoted = { videoMessage: {} };
-  const msg = { contextInfo: { quotedMessage: quoted } };
-  assert.strictEqual(parser.obterQuoted(msg), quoted);
-});
-
-test('obterQuoted retorna null quando não há quote', () => {
-  const msg = { conversation: 'sem quote' };
-  assert.strictEqual(parser.obterQuoted(msg), null);
-});
-
-test('temMediaValida retorna true para imagem', () => {
-  assert.strictEqual(parser.temMediaValida({ imageMessage: {} }), true);
-});
-
-test('temMediaValida retorna true para vídeo', () => {
-  assert.strictEqual(parser.temMediaValida({ videoMessage: {} }), true);
-});
-
-test('temMediaValida retorna true para GIF', () => {
-  assert.strictEqual(parser.temMediaValida({ gifMessage: {} }), true);
-});
-
-test('temMediaValida retorna false para texto puro', () => {
-  assert.strictEqual(parser.temMediaValida({ conversation: 'oi' }), false);
-});
-
-test('extrairAlbumId extrai parentMessageKey.id', () => {
-  const msg = {
+test('montarQuotedKey uses stanzaId and quoted lid participant in groups', () => {
+  const message = {
+    key: { remoteJid: '123@g.us', id: 'command', participant: '999@lid' },
     message: {
-      messageContextInfo: {
-        messageAssociation: { parentMessageKey: { id: 'album-123' } },
+      extendedTextMessage: {
+        contextInfo: { stanzaId: 'quoted-id', participant: '456@lid' },
       },
     },
   };
-  assert.strictEqual(parser.extrairAlbumId(msg), 'album-123');
+  assert.deepEqual(parser.montarQuotedKey(message, message.key), {
+    remoteJid: '123@g.us', id: 'quoted-id', participant: '456@lid',
+  });
 });
 
-test('extrairAlbumId retorna null quando não há album', () => {
-  const msg = { message: { imageMessage: {} } };
-  assert.strictEqual(parser.extrairAlbumId(msg), null);
+test('montarQuotedKey falls back to original participant', () => {
+  const key = { remoteJid: '123@g.us', id: 'id', participant: '999@lid' };
+  assert.deepEqual(parser.montarQuotedKey({ message: { imageMessage: {} } }, key), key);
 });
 
-test('montarQuotedKey inclui remoteJid e participant', () => {
-  const chave = { remoteJid: '12345@s.whatsapp.net', id: 'msg-1', participant: '12345@s.whatsapp.net' };
-  const mensagem = {
+test('extrairAlbumId supports direct and wrapped messageContextInfo', () => {
+  const association = { messageAssociation: { parentMessageKey: { id: 'album-1' } } };
+  assert.equal(parser.extrairAlbumId({ message: { messageContextInfo: association } }), 'album-1');
+  assert.equal(parser.extrairAlbumId({
+    message: { ephemeralMessage: { message: { messageContextInfo: association } } },
+  }), 'album-1');
+  assert.equal(parser.extrairAlbumId({ message: { imageMessage: {} } }), null);
+});
+
+test('metadata handles groups, lid senders, mentions and replies to bot', () => {
+  const message = {
+    key: { remoteJid: 'group@g.us', participant: 'sender@lid' },
+    botJid: 'bot@lid',
     message: {
-      imageMessage: {
-        contextInfo: { stanzaId: 'stanza-1', participant: '12345@s.whatsapp.net' },
+      extendedTextMessage: {
+        text: '@123 hello',
+        contextInfo: { mentionedJid: ['bot@lid'], participant: 'bot@lid' },
       },
     },
   };
-  const key = parser.montarQuotedKey(mensagem, chave);
-  assert.strictEqual(key.remoteJid, '12345@s.whatsapp.net');
-  assert.strictEqual(key.id, 'stanza-1');
-  assert.strictEqual(key.participant, '12345@s.whatsapp.net');
+  assert.deepEqual(parser.extrairMetadados(message), {
+    textoLimpo: 'hello', isGroup: true, isMentionedBot: true,
+    isReplyToBot: true, senderJid: 'sender@lid',
+  });
 });
 
-test('montarQuotedKey usa chave.id quando contextInfo não tem stanzaId', () => {
-  const chave = { remoteJid: '12345@s.whatsapp.net', id: 'msg-1', participant: '12345@s.whatsapp.net' };
-  const mensagem = { message: { imageMessage: {} } };
-  const key = parser.montarQuotedKey(mensagem, chave);
-  assert.strictEqual(key.id, 'msg-1');
-});
-
-test('extrairComando extrai gatilho e args', () => {
-  const resultado = parser.extrairComando('!fig arg1 arg2');
-  assert.strictEqual(resultado.gatilho, 'fig');
-  assert.deepStrictEqual(resultado.args, ['arg1', 'arg2']);
-});
-
-test('extrairComando retorna null para texto sem exclamação', () => {
-  assert.strictEqual(parser.extrairComando('apenas texto'), null);
-});
-
-test('extrairComando converte gatilho para minúsculo', () => {
-  const resultado = parser.extrairComando('!FIG');
-  assert.strictEqual(resultado.gatilho, 'fig');
-});
-
-test('ehMensagemSistema detecta protocolMessage', () => {
-  const msg = { message: { protocolMessage: {} } };
-  assert.strictEqual(parser.ehMensagemSistema(msg), true);
-});
-
-test('ehMensagemSistema detecta senderKeyDistributionMessage', () => {
-  const msg = { message: { senderKeyDistributionMessage: {} } };
-  assert.strictEqual(parser.ehMensagemSistema(msg), true);
-});
-
-test('ehMensagemSistema retorna false para mensagem normal', () => {
-  const msg = { message: { conversation: 'oi' } };
-  assert.strictEqual(parser.ehMensagemSistema(msg), false);
-});
-
-test('ehMensagemStub retorna true quando não há mensagem.message', () => {
-  assert.strictEqual(parser.ehMensagemStub({ key: {} }), true);
-  assert.strictEqual(parser.ehMensagemStub(null), true);
-});
-
-test('ehMensagemStub retorna false quando há mensagem.message', () => {
-  assert.strictEqual(parser.ehMensagemStub({ message: { conversation: 'oi' } }), false);
-});
-
-test('ehStatusBroadcast detecta status@broadcast', () => {
-  assert.strictEqual(parser.ehStatusBroadcast({ remoteJid: 'status@broadcast' }), true);
-  assert.strictEqual(parser.ehStatusBroadcast({ remoteJid: '123@s.whatsapp.net' }), false);
-});
-
-test('ehMensagemPropria detecta fromMe true', () => {
-  assert.strictEqual(parser.ehMensagemPropria({ fromMe: true }), true);
-  assert.strictEqual(parser.ehMensagemPropria({ fromMe: false }), false);
+test('system, status and old-message filters are pure', () => {
+  assert.equal(parser.ehMensagemSistema({ message: { protocolMessage: {} } }), true);
+  assert.equal(parser.ehMensagemSistema({ message: { senderKeyDistributionMessage: {} } }), true);
+  assert.equal(parser.ehMensagemStub({ key: {} }), true);
+  assert.equal(parser.ehStatusBroadcast({ remoteJid: 'status@broadcast' }), true);
+  assert.equal(parser.mensagemEhAntiga({ messageTimestamp: 100 }, 101_000), false);
+  assert.equal(parser.mensagemEhAntiga({ messageTimestamp: 100 }, 401_001), true);
+  assert.equal(parser.ehMensagemPropria({ fromMe: true }), true);
 });

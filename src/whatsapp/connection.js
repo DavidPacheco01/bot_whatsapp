@@ -1,0 +1,218 @@
+import {
+  Browsers,
+  DisconnectReason,
+  fetchLatestBaileysVersion,
+  makeCacheableSignalKeyStore,
+  makeWASocket,
+} from '@whiskeysockets/baileys';
+import pino from 'pino';
+import { createInterface } from 'node:readline/promises';
+import { createAuthState } from '../auth/authState.js';
+import { criarMessageHandler } from '../handlers/messageHandler.js';
+
+const logger = pino({ level: 'silent' });
+const wait = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
+
+// Cache de curta duração (TTL 60s, máximo 100 entradas) para mensagens enviadas/recebido.
+// Usado por getMessage do Baileys v7 para responder a retry receipts de criptografia.
+const MESSAGE_CACHE_TTL_MS = 60 * 1000;
+const MESSAGE_CACHE_MAX = 100;
+
+function createMessageCache() {
+  const map = new Map();
+  const timers = new Map();
+
+  function evictOne() {
+    const firstKey = map.keys().next().value;
+    if (firstKey === undefined) return;
+    const timer = timers.get(firstKey);
+    if (timer) clearTimeout(timer);
+    timers.delete(firstKey);
+    map.delete(firstKey);
+  }
+
+  function set(key, message) {
+    const id = `${key.remoteJid}:${key.id}`;
+    if (map.size >= MESSAGE_CACHE_MAX && !map.has(id)) evictOne();
+    const timer = setTimeout(() => {
+      map.delete(id);
+      timers.delete(id);
+    }, MESSAGE_CACHE_TTL_MS);
+    timer.unref();
+    map.set(id, message);
+    timers.set(id, timer);
+  }
+
+  function get(key) {
+    return map.get(`${key.remoteJid}:${key.id}`);
+  }
+
+  return { set, get };
+}
+
+function disconnectStatus(update) {
+  const error = update.lastDisconnect?.error;
+  return Number(error?.output?.statusCode || error?.data?.statusCode || error?.statusCode) || 0;
+}
+
+async function resolvePhoneNumber(configuredPhone) {
+  if (configuredPhone) return configuredPhone;
+  if (!process.stdin.isTTY) {
+    throw new Error('PHONE_NUMBER is required for pairing in a non-interactive environment');
+  }
+  const readline = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    const answer = await readline.question('Informe o numero com DDI e DDD (somente digitos): ');
+    const phone = answer.replace(/\D/g, '');
+    if (phone.length < 8) throw new Error('Invalid phone number');
+    return phone;
+  } finally {
+    readline.close();
+  }
+}
+
+async function pairSocket(sock, config) {
+  const phone = await resolvePhoneNumber(config.phoneNumber);
+  await sock.waitForSocketOpen();
+  await wait(1200);
+  if (!sock.ws.isOpen) throw new Error('Socket closed before pairing');
+  const code = await sock.requestPairingCode(phone);
+  console.log('\n========================================');
+  console.log(`PAIRING CODE: ${code}`);
+  console.log('WhatsApp > Linked devices > Link a device > Link with phone number');
+  console.log('========================================\n');
+}
+
+export function startConnection({ config, comandos, fila, onStatusChange }) {
+  let stopping = false;
+  let attempts = 0;
+  let reconnectTimer = null;
+  let activeSocket = null;
+  let activeAuth = null;
+  let activeHandler = null;
+  const botJids = [];
+
+  function scheduleReconnect() {
+    if (stopping || reconnectTimer) return;
+    const exponential = Math.min(30000, 1000 * 2 ** Math.min(attempts, 5));
+    const delay = exponential + Math.floor(Math.random() * 500);
+    attempts += 1;
+    console.log(`[connection] Reconnecting in ${Math.ceil(delay / 1000)}s`);
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      void connect();
+    }, delay);
+  }
+
+  async function closeCurrent() {
+    const handler = activeHandler;
+    const auth = activeAuth;
+    activeHandler = null;
+    activeAuth = null;
+    activeSocket = null;
+    handler?.close();
+    if (auth) await auth.close().catch(error => {
+      console.error(`[auth] Failed to close backend: ${error.message}`);
+    });
+  }
+
+  async function connect() {
+    if (stopping) return;
+    onStatusChange('connecting');
+    let version;
+    try {
+      ({ version } = await fetchLatestBaileysVersion());
+    } catch (error) {
+      console.error(`[connection] Version lookup failed, using bundled default: ${error.message}`);
+    }
+    if (stopping) return;
+
+    try {
+      const auth = await createAuthState(config);
+      if (stopping) {
+        await auth.close();
+        return;
+      }
+      activeAuth = auth;
+      console.log(`[connection] Using ${auth.backend} session storage`);
+      const messageCache = createMessageCache();
+      const sock = makeWASocket({
+        ...(version ? { version } : {}),
+        auth: {
+          creds: auth.state.creds,
+          keys: makeCacheableSignalKeyStore(auth.state.keys, logger),
+        },
+        logger,
+        browser: Browsers.ubuntu('Chrome'),
+        syncFullHistory: false,
+        shouldSyncHistoryMessage: () => false,
+        markOnlineOnConnect: false,
+        enableRecentMessageCache: false,
+        getMessage: async (key) => messageCache.get(key),
+      });
+      activeSocket = sock;
+      activeHandler = criarMessageHandler({ sock, comandos, fila, botJids, maxLote: config.maxBatchSize, messageCache, authorizedNumbers: config.authorizedNumbers });
+
+      sock.ev.on('creds.update', () => {
+        void auth.saveCreds().catch(error => {
+          console.error(`[auth] Failed to persist credentials: ${error.message}`);
+        });
+      });
+      sock.ev.on('messages.upsert', activeHandler);
+      sock.ev.on('connection.update', update => {
+        void (async () => {
+          if (update.connection === 'open') {
+            attempts = 0;
+            botJids.splice(0, botJids.length, ...[sock.user?.id, sock.user?.lid].filter(Boolean));
+            onStatusChange('connected');
+            console.log('[connection] WhatsApp connected');
+            return;
+          }
+          if (update.connection !== 'close') return;
+
+          onStatusChange('disconnected');
+          const status = disconnectStatus(update);
+          console.log(`[connection] Connection closed (status ${status || 'unknown'})`);
+          if (status === DisconnectReason.loggedOut) {
+            console.log('[connection] Session logged out; clearing stored credentials');
+            await auth.clearSession();
+            attempts = 0;
+          } else if (status === DisconnectReason.restartRequired) {
+            console.log('[connection] Restart required after pairing; preserving session');
+          }
+          await closeCurrent();
+          scheduleReconnect();
+        })().catch(error => {
+          console.error(`[connection] Update handler failed: ${error.message}`);
+          void closeCurrent().finally(scheduleReconnect);
+        });
+      });
+
+      if (!auth.hasSession) {
+        void pairSocket(sock, config).catch(error => {
+          console.error(`[pairing] ${error.message}`);
+        });
+      }
+    } catch (error) {
+      console.error(`[connection] Startup failed: ${error.message}`);
+      onStatusChange('disconnected');
+      await closeCurrent();
+      scheduleReconnect();
+    }
+  }
+
+  void connect();
+
+  return {
+    async stop() {
+      if (stopping) return;
+      stopping = true;
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+      const sock = activeSocket;
+      if (sock) await sock.end().catch(() => {});
+      await closeCurrent();
+      onStatusChange('disconnected');
+    },
+  };
+}

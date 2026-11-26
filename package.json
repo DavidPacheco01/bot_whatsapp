@@ -1,10 +1,10 @@
 {
   "name": "bot-zap",
   "version": "1.0.0",
-  "description": "Modular WhatsApp bot in Node.js (ES Modules) using Baileys, wa-sticker-formatter and Pino",
+  "description": "Lightweight modular WhatsApp bot using Baileys and FFmpeg",
   "main": "index.js",
   "scripts": {
-    "start": "node index.js",
+    "start": "node --max-old-space-size=256 index.js",
     "test": "node --test"
   },
   "keywords": [
@@ -19,8 +19,9 @@
   "license": "ISC",
   "type": "module",
   "dependencies": {
-    "@whiskeysockets/baileys": "^7.0.0-rc14",
-    "pino": "^10.4.0",
-    "wa-sticker-formatter": "^5.0.0"
+    "@whiskeysockets/baileys": "7.0.0-rc14",
+    "ioredis": "6.1.0",
+    "node-webpmux": "3.2.1",
+    "pino": "10.4.0"
   }
 }

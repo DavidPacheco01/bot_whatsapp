@@ -1,85 +1,51 @@
-/**
- * index.js
- * Ponto de entrada do bot WhatsApp.
- * Apenas carrega comandos e inicia a conexão.
- * Toda a lógica está separada em módulos src/.
- */
+import { config } from './src/config.js';
+import { carregarComandos } from './src/handlers/messageHandler.js';
+import { startHealthServer } from './src/server/healthServer.js';
+import { TaskQueue } from './src/services/taskQueue.js';
+import { startConnection } from './src/whatsapp/connection.js';
 
-import { createInterface } from 'node:readline/promises';
-import {
-  criarSocket,
-  obterVersaoBaileys,
-  parearComCodigo,
-  temSessaoSalva,
-  criarHandlerConexao,
-  encerrarConexao,
-} from './src/connection.js';
-import { criarMessageHandler, carregarComandos } from './src/handlers/messageHandler.js';
-import * as albumQueue from './src/services/albumQueue.js';
+let health;
+let connection;
+let shuttingDown = false;
 
-const AUTH_DIR = './auth_info';
-const COMMANDS_DIR = './commands';
+async function shutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`[app] Received ${signal}; shutting down`);
+  const forceExit = setTimeout(() => process.exit(1), 10000);
+  forceExit.unref();
 
-const rl = createInterface({ input: process.stdin, output: process.stdout });
-const ask = (pergunta) => rl.question(pergunta);
-
-let sock = null;
-
-async function iniciar() {
-  // 1. Carrega comandos dinamicamente
-  const comandos = await carregarComandos(COMMANDS_DIR);
-
-  // 2. Verifica sessão salva
-  const temSessao = await temSessaoSalva(AUTH_DIR);
-
-  // 3. Obtem a versao mais recente do Baileys antes de criar o socket
-  const versao = await obterVersaoBaileys();
-
-  // 4. Cria socket com a versao obtida
-  const { sock: novoSock, saveCreds } = await criarSocket(AUTH_DIR, {
-    versao,
-    callbacks: {
-      connectionUpdate: criarHandlerConexao(null, {
-        reconnectIntervalMs: 5000,
-      }),
-      // messagesUpsert sera definido apos criar o handler
-    },
-  });
-
-  sock = novoSock;
-
-  // 5. Cria o message handler (precisa do sock ja existente)
-  const handlerMensagem = criarMessageHandler({
-    sock,
-    comandos,
-    commandsDir: COMMANDS_DIR,
-    processarMidiaAlbum: async (params) => {
-      // processarMidiaAlbum agora e tratado dentro do handler via albumQueue
-    },
-    processarAlbumCompleto: async (params) => {
-      await albumQueue.processarAlbumCompleto({
-        albumId: params.albumId,
-        sock,
-        processarMidia: params.processarMidia,
-      });
-    },
-  });
-
-  // Substitui o listener de messages.upsert pelo handler real
-  sock.ev.on('messages.upsert', handlerMensagem);
-
-  // 6. Fluxo de pareamento se necessario
-  if (!temSessao) {
-    await parearComCodigo(sock, ask);
+  try {
+    await connection?.stop();
+    await health?.close();
+    clearTimeout(forceExit);
+    process.exit(0);
+  } catch (error) {
+    console.error(`[app] Shutdown failed: ${error.message}`);
+    clearTimeout(forceExit);
+    process.exit(1);
   }
-
-  // 7. Graceful shutdown
-  process.on('SIGINT', async () => {
-    await encerrarConexao(sock, rl);
-  });
 }
 
-iniciar().catch((erro) => {
-  console.error('[index] Error starting bot:', erro.message);
-  process.exit(1);
+process.on('SIGINT', () => void shutdown('SIGINT'));
+process.on('SIGTERM', () => void shutdown('SIGTERM'));
+process.on('unhandledRejection', reason => {
+  const message = reason instanceof Error ? reason.message : String(reason);
+  console.error(`[app] Unhandled rejection contained: ${message}`);
 });
+
+try {
+  health = await startHealthServer({ port: config.port, bindAddress: config.healthBindAddress, token: config.healthToken });
+  const comandos = await carregarComandos('./commands');
+  const fila = new TaskQueue({ delayMs: config.taskDelayMs, maxBatchSize: config.maxBatchSize });
+  connection = startConnection({
+    config,
+    comandos,
+    fila,
+    onStatusChange: status => health.setWhatsAppStatus(status),
+  });
+} catch (error) {
+  console.error(`[app] Fatal startup error: ${error.message}`);
+  await health?.close().catch(() => {});
+  process.exitCode = 1;
+}

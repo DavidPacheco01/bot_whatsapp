@@ -1,165 +1,128 @@
-/**
- * messageParser.js
- * Funcoes puras para extrair e normalizar dados de mensagens WhatsApp (Baileys).
- * Nenha dependencia do socket; facil de testar isoladamente.
- */
+const MAX_MESSAGE_AGE_SECONDS = 300;
+const WRAPPERS = [
+  'ephemeralMessage',
+  'viewOnceMessage',
+  'viewOnceMessageV2',
+  'viewOnceMessageV2Extension',
+  'documentWithCaptionMessage',
+  'editedMessage',
+];
 
-const MAX_MSG_AGE_SEG = 300;
-
-/**
- * Extrai o texto da mensagem: corpo de texto ou legenda de midia.
- * Ordem: conversation > extendedTextMessage.text > image/video/document caption > caption
- */
-export function obterTexto(mensagem) {
-  if (!mensagem) return '';
-  const conversa =
-    mensagem.conversation || mensagem.extendedTextMessage?.text || '';
-  const legenda =
-    mensagem.imageMessage?.caption ??
-    mensagem.videoMessage?.caption ??
-    mensagem.documentMessage?.caption ??
-    mensagem.caption ??
-    '';
-  return (conversa || legenda).trim();
-}
-
-/**
- * Remove mencoes iniciais ao bot no formato @numero (ex: @279594586349745 !fig -> !fig).
- */
-export function normalizarTexto(texto) {
-  if (!texto) return '';
-  return texto.replace(/^@\d+\s+/g, '').trim();
-}
-
-/**
- * Retorna o objeto de midia anexado diretamente na mensagem, se houver.
- */
-export function obterMediaDireta(mensagem) {
-  if (!mensagem) return null;
-  if (
-    mensagem.imageMessage ||
-    mensagem.videoMessage ||
-    mensagem.gifMessage
-  ) {
-    return mensagem;
+export function unwrapMessage(message) {
+  let current = message;
+  const visited = new Set();
+  while (current && typeof current === 'object' && !visited.has(current)) {
+    visited.add(current);
+    const wrapper = WRAPPERS.find(key => current[key]?.message);
+    if (!wrapper) break;
+    current = current[wrapper].message;
   }
-  return null;
+  return current || null;
 }
 
-/**
- * Retorna a mensagem citada (quoted), se houver.
- */
-export function obterQuoted(mensagem) {
-  if (!mensagem) return null;
-  return (
-    mensagem.extendedTextMessage?.contextInfo?.quotedMessage ??
-    mensagem.contextInfo?.quotedMessage ??
-    null
-  );
+export function obterTexto(message) {
+  const content = unwrapMessage(message);
+  if (!content) return '';
+  return String(
+    content.conversation ||
+    content.extendedTextMessage?.text ||
+    content.imageMessage?.caption ||
+    content.videoMessage?.caption ||
+    content.documentMessage?.caption ||
+    content.caption ||
+    ''
+  ).trim();
 }
 
-/**
- * Verifica se um objeto de mensagem contem midia valida (imagem, GIF ou video).
- */
-export function temMediaValida(mensagem) {
-  return !!(
-    mensagem &&
-    (mensagem.imageMessage || mensagem.videoMessage || mensagem.gifMessage)
-  );
+export function normalizarTexto(text) {
+  if (!text) return '';
+  return String(text).replace(/^(?:@\S+\s+)+/u, '').trim();
 }
 
-/**
- * Extrai o ID do album (parentMessageKey.id) de mensagens de lote do WhatsApp.
- */
-export function extrairAlbumId(mensagem) {
-  if (!mensagem) return null;
-  const parentKey =
-    mensagem.message?.messageContextInfo?.messageAssociation
-      ?.parentMessageKey;
-  return parentKey?.id || null;
+export function obterMediaDireta(message) {
+  const content = unwrapMessage(message);
+  return content && (content.imageMessage || content.videoMessage || content.gifMessage)
+    ? content
+    : null;
 }
 
-/**
- * Extrai o contextInfo disponível na mensagem (para montar quotedKey em grupos).
- * Procura em extendedTextMessage, imageMessage e videoMessage.
- */
-export function extrairContextInfo(mensagem) {
-  if (!mensagem || !mensagem.message) return {};
-  return (
-    mensagem.message.extendedTextMessage?.contextInfo ||
-    mensagem.message.imageMessage?.contextInfo ||
-    mensagem.message.videoMessage?.contextInfo ||
-    {}
-  );
+export function temMediaValida(message) {
+  return Boolean(obterMediaDireta(message));
 }
 
-/**
- * Montar a chave de resposta (quotedKey) para grupos (@g.us).
- * Inclui participant extraído do contextInfo quando disponível.
- */
-export function montarQuotedKey(mensagem, chave) {
-  const contextInfo = extrairContextInfo(mensagem);
+export function extrairContextInfo(message) {
+  const content = unwrapMessage(message?.message || message);
+  if (!content) return {};
+  return content.extendedTextMessage?.contextInfo ||
+    content.imageMessage?.contextInfo ||
+    content.videoMessage?.contextInfo ||
+    content.documentMessage?.contextInfo ||
+    content.contextInfo ||
+    {};
+}
+
+export function obterQuoted(message) {
+  const content = unwrapMessage(message);
+  const quoted = content?.extendedTextMessage?.contextInfo?.quotedMessage ||
+    content?.contextInfo?.quotedMessage ||
+    null;
+  return unwrapMessage(quoted);
+}
+
+export function montarQuotedKey(message, key) {
+  const contextInfo = extrairContextInfo(message);
   return {
-    remoteJid: chave.remoteJid,
-    id: contextInfo.stanzaId || chave.id,
-    participant: contextInfo.participant || chave.participant,
+    remoteJid: key.remoteJid,
+    id: contextInfo.stanzaId || key.id,
+    participant: contextInfo.participant || key.participant,
   };
 }
 
-/**
- * Verifica se a mensagem é antiga demais (mais de MAX_MSG_AGE_SEG segundos).
- */
-export function mensagemEhAntiga(mensagem) {
-  if (!mensagem) return true;
-  const tempoMensagem = (mensagem.messageTimestamp ?? 0) * 1000;
-  return Date.now() - tempoMensagem > MAX_MSG_AGE_SEG * 1000;
+export function extrairAlbumId(message) {
+  const content = unwrapMessage(message?.message);
+  return content?.messageContextInfo?.messageAssociation?.parentMessageKey?.id ||
+    message?.message?.messageContextInfo?.messageAssociation?.parentMessageKey?.id ||
+    null;
 }
 
-/**
- * Verifica se a mensagem eh de sistema (protocolo / distribuicao de chaves).
- */
-export function ehMensagemSistema(mensagem) {
-  if (!mensagem || !mensagem.message) return false;
-  return !!(
-    mensagem.message.protocolMessage ||
-    mensagem.message.senderKeyDistributionMessage
-  );
+export function extrairComando(cleanText) {
+  if (!cleanText?.startsWith('!')) return null;
+  const [trigger, ...args] = cleanText.slice(1).trim().split(/\s+/);
+  return trigger ? { gatilho: trigger.toLowerCase(), args } : null;
 }
 
-/**
- * Verifica se a mensagem nao tem conteudo (stub).
- */
-export function ehMensagemStub(mensagem) {
-  if (!mensagem || !mensagem.message) return true;
-  return false;
+export function extrairMetadados(message) {
+  const key = message.key;
+  const contextInfo = extrairContextInfo(message);
+  const remoteJid = key.remoteJid || '';
+  const mentionedJids = contextInfo.mentionedJid || [];
+  const botJids = [message.userJid, message.botJid].filter(Boolean);
+  return {
+    textoLimpo: normalizarTexto(obterTexto(message.message)),
+    isGroup: remoteJid.endsWith('@g.us'),
+    isMentionedBot: botJids.some(jid => mentionedJids.includes(jid)),
+    isReplyToBot: botJids.includes(contextInfo.participant),
+    senderJid: key.participant || remoteJid,
+  };
 }
 
-/**
- * Extrai o remetente (remoteJid) da chave da mensagem.
- */
-export function obterRemetente(chave) {
-  return chave?.remoteJid;
+export function mensagemEhAntiga(message, now = Date.now()) {
+  if (!message?.messageTimestamp) return false;
+  return now - Number(message.messageTimestamp) * 1000 > MAX_MESSAGE_AGE_SECONDS * 1000;
 }
 
-/**
- * Verifica se a mensagem eh do proprio bot.
- */
-export function ehMensagemPropria(chave) {
-  return !!chave?.fromMe;
+export function ehMensagemSistema(message) {
+  return Boolean(message?.message?.protocolMessage || message?.message?.senderKeyDistributionMessage);
 }
 
-/**
- * Verifica se eh uma mensagem de status.
- */
-export function ehStatusBroadcast(chave) {
-  return chave?.remoteJid === 'status@broadcast';
+export function ehMensagemStub(message) {
+  return !message?.message;
 }
 
-/**
- * Extrai gatilho e args de um texto de comando (ex: '!fig arg1 arg2').
- */
-export function extrairComando(textoLimpo) {
-  if (!textoLimpo.startsWith('!')) return null;
-  const [gatilho, ...args] = textoLimpo.slice(1).split(/\s+/);
-  return { gatilho: gatilho?.toLowerCase(), args };
+export function ehStatusBroadcast(key) {
+  return key?.remoteJid === 'status@broadcast';
+}
+
+export function ehMensagemPropria(key) {
+  return Boolean(key?.fromMe);
 }

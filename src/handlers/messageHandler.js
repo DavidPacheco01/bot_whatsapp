@@ -1,320 +1,329 @@
-/**
- * messageHandler.js
- * Orquestracao do evento messages.upsert.
- * - Carrega comandos dinamicamente de ./commands/
- * - Aplica filtros (sistema, stub, status, loop, idade, fromMe)
- * - Detecta álbuns e gerencia lotes
- * - Monta um contexto padronizado (ctx) para os comandos
- */
-
-import * as parser from '../utils/messageParser.js';
-import * as albumQueue from '../services/albumQueue.js';
 import { downloadMediaMessage } from '@whiskeysockets/baileys';
-import { existsSync } from 'node:fs';
-import { readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { readdir } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { taskQueue } from '../services/taskQueue.js';
+import * as parser from '../utils/messageParser.js';
 
-const MAX_CACHE_MENSAGENS = 1000;
-const mensagensEnviadasPeloBot = new Set();
+const SENT_ID_TTL_MS = 60000;
+const ALBUM_TTL_MS = 30000;
+const ALBUM_DEBOUNCE_MS = 1200;
+const MAX_ALBUM_CACHE = 30;
+const RATE_LIMIT_WINDOW_MS = 60 * 1000;
+const RATE_LIMIT_MAX = 30;
 
-/**
- * Registra ID de mensagem enviada pelo bot para evitar loop.
- */
-function registrarMensagemEnviada(mensagemId) {
-  if (!mensagemId) return;
-  mensagensEnviadasPeloBot.add(mensagemId);
-  if (mensagensEnviadasPeloBot.size > MAX_CACHE_MENSAGENS) {
-    const primeiroId = mensagensEnviadasPeloBot.values().next().value;
-    mensagensEnviadasPeloBot.delete(primeiroId);
-  }
-}
-
-function mensagemFoiEnviadaPeloBot(mensagemId) {
-  return mensagemId ? mensagensEnviadasPeloBot.has(mensagemId) : false;
-}
-
-/**
- * Carrega dinamicamente todos os modulos de ./commands/.
- * @param {string} commandsDir - Caminho da pasta de comandos
- * @returns {Map} Map de comandos ('!nome' => modulo)
- */
 export async function carregarComandos(commandsDir) {
-  const comandos = new Map();
-
-  if (!existsSync(commandsDir)) {
-    console.log(
-      `[message-handler] Folder ${commandsDir}/ not found. No commands loaded.`
-    );
-    return comandos;
+  const commands = new Map();
+  let files;
+  try {
+    files = await readdir(commandsDir);
+  } catch (error) {
+    if (error.code === 'ENOENT') {
+      console.error(`[commands] Directory ${commandsDir} not found; starting with no commands`);
+      return commands;
+    }
+    throw error;
   }
+  const commandFiles = files.filter(file => file.endsWith('.js')).sort();
 
-  for (const arquivo of readdirSync(commandsDir)) {
-    if (!arquivo.endsWith('.js')) continue;
-    const nomeArquivo = arquivo.slice(0, -3);
+  for (const file of commandFiles) {
     try {
-      const modulo = await import(
-        pathToFileURL(join(commandsDir, arquivo)).href
-      );
-      const exp = modulo.default || modulo;
-      const nomes = new Set([nomeArquivo]);
-      if (exp.aliases) {
-        for (const alias of exp.aliases) nomes.add(alias);
-      }
-      for (const nome of nomes) {
-        comandos.set('!' + nome.toLowerCase(), exp);
-      }
-      console.log(
-        `[message-handler] Command loaded: !${nomeArquivo}${
-          exp.aliases ? ` (aliases: ${exp.aliases.join(', ')})` : ''
-        }`
-      );
-    } catch (erro) {
-      console.error(
-        `[message-handler] Failed to load command ${arquivo}:`,
-        erro.message
-      );
+      const module = await import(pathToFileURL(resolve(commandsDir, file)).href);
+      if (typeof module.run !== 'function' || !module.nome) continue;
+      const names = new Set([module.nome, file.slice(0, -3), ...(module.aliases || [])]);
+      for (const name of names) commands.set(`!${name.toLowerCase()}`, module);
+    } catch (error) {
+      console.error(`[commands] Failed to load ${file}: ${error.message}`);
     }
   }
-  return comandos;
+  console.log(`[commands] Loaded ${new Set(commands.values()).size} command module(s)`);
+  return commands;
 }
 
-/**
- * Cria o handler para mensagens recebidas.
- * @param {Object} params
- * @param {Object} params.sock - Socket Baileys
- * @param {Map} params.comandos - Map de comandos carregados
- * @param {string} params.commandsDir - Caminho da pasta de comandos
- * @param {Function} params.processarMidiaAlbum - Callback do albumQueue
- * @param {Function} params.processarAlbumCompleto - Callback do albumQueue
- * @returns {Function} Handler para sock.ev.on('messages.upsert', handler)
- */
+function createSentMessageIds() {
+  const ids = new Set();
+  const timers = new Map();
+  return {
+    add(id) {
+      if (!id || ids.has(id)) return;
+      ids.add(id);
+      const timer = setTimeout(() => {
+        ids.delete(id);
+        timers.delete(id);
+      }, SENT_ID_TTL_MS);
+      timer.unref();
+      timers.set(id, timer);
+    },
+    has: id => ids.has(id),
+    clear() {
+      for (const timer of timers.values()) clearTimeout(timer);
+      ids.clear();
+      timers.clear();
+    },
+  };
+}
+
 export function criarMessageHandler({
   sock,
   comandos,
-  commandsDir,
-  processarMidiaAlbum,
-  processarAlbumCompleto,
+  fila = taskQueue,
+  onFallbackMessage = async () => {},
+  maxLote = 15,
+  botJids = [],
+  messageCache,
+  authorizedNumbers = [],
 }) {
-  async function baixarMedia(mediaObj, chave, mensagem) {
-    return downloadMediaMessage(
-      { key: chave, message: mediaObj },
-      'buffer'
-    );
+  const sentMessageIds = createSentMessageIds();
+  const albums = new Map();
+  const rateLimits = new Map();
+
+  function isRateLimited(remoteJid) {
+    const now = Date.now();
+    const entry = rateLimits.get(remoteJid);
+    if (!entry) {
+      rateLimits.set(remoteJid, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS });
+      return false;
+    }
+    if (now > entry.resetAt) {
+      entry.count = 1;
+      entry.resetAt = now + RATE_LIMIT_WINDOW_MS;
+      return false;
+    }
+    entry.count += 1;
+    return entry.count > RATE_LIMIT_MAX;
   }
 
-  async function baixarMediaQuoted(quoted, quotedKey) {
-    return downloadMediaMessage({ key: quotedKey, message: quoted }, 'buffer');
+  function isAuthorizedSender(remoteJid) {
+    if (authorizedNumbers.length === 0) return true;
+    return authorizedNumbers.includes(remoteJid);
   }
 
-  async function handler(evento) {
-    const mensagem = evento.messages?.[0];
-    if (!mensagem) return;
-
-    // Filtra mensagens de sistema
-    if (parser.ehMensagemSistema(mensagem)) {
-      return;
-    }
-
-    // Filtra mensagens sem conteúdo (stub)
-    if (!mensagem.message) {
-      console.log('[MSG-STUB]', JSON.stringify(mensagem));
-      return;
-    }
-
-    const chave = mensagem.key;
-    let texto = parser.obterTexto(mensagem.message);
-    const textoLimpo = parser.normalizarTexto(texto);
-
-    // Log de depuração em inglês
-    console.log(
-      `[MSG] remoteJid=${chave.remoteJid} | fromMe=${chave.fromMe} | ` +
-        `keys=${JSON.stringify(Object.keys(mensagem.message || {}))} | ` +
-        `texto='${texto}' | textoLimpo='${textoLimpo}'`
-    );
-
-    // Mensagens de status são ignoradas
-    if (parser.ehStatusBroadcast(chave)) return;
-
-    // Evita loop: se a mensagem já foi enviada pelo bot, ignora
-    if (mensagemFoiEnviadaPeloBot(chave.id)) return;
-
-    // Ignora mensagens antigas acumuladas
-    if (parser.mensagemEhAntiga(mensagem)) return;
-
-    const remetente = parser.obterRemetente(chave);
-
-    // Detecção de álbum: extrai parentMessageKey.id
-    const albumId = parser.extrairAlbumId(mensagem);
-    const ehAlbum = !!albumId;
-
-    // Cacheia mídia de álbum se houver parentMessageKey
-    if (ehAlbum) {
-      albumQueue.adicionarMensagemAlbum(albumId, mensagem);
-    }
-
-    // Se não é comando (!), mas é mídia de álbum ativo, processa como parte do lote
-    if (!textoLimpo.startsWith('!')) {
-      if (ehAlbum && albumQueue.albumEstaAtivo(albumId)) {
-        const dadosAlbum = albumQueue.albumCache.get(albumId);
-        await processarMidiaAlbum({
-          msg: mensagem,
-          comando: dadosAlbum?.comando,
-          sock,
-          remetente,
-          processarMidia: async ({ msg, comando, sock: s, remetente: rem }) => {
-            const modulo = comandos.get(comando);
-            if (!modulo || !modulo.run) return;
-
-            const media = parser.obterMediaDireta(msg.message || {});
-            if (!media) return;
-
-            const mediaObj = media;
-            const buffer = await baixarMedia(
-              mediaObj,
-              msg.key,
-              msg
-            );
-
-            const { criarFigurinha, enviarFigurinha } =
-              await import('../services/stickerService.js');
-            const webp = await criarFigurinha(buffer);
-            await enviarFigurinha(s, rem, webp, msg);
-            registrarMensagemEnviada(msg.key?.id);
-          },
-        });
+  function send(remoteJid, content, quoted, options = {}) {
+    return sock.sendMessage(remoteJid, content, { ...options, quoted }).then(result => {
+      sentMessageIds.add(result?.key?.id);
+      if (messageCache && result?.key?.id) {
+        messageCache.set({ remoteJid, id: result.key.id }, content);
       }
-      return;
-    }
+      return result;
+    });
+  }
 
-    // Extrai gatilho do comando
-    const comandoInfo = parser.extrairComando(textoLimpo);
-    if (!comandoInfo) return;
+  function targetFor(message, quoted = null) {
+    return quoted
+      ? { key: parser.montarQuotedKey(message, message.key), message: quoted }
+      : { key: message.key, message: message.message };
+  }
 
-    const { gatilho, args } = comandoInfo;
-    const modulo = comandos.get('!' + gatilho);
-    if (!modulo || !modulo.run) return;
-
-    // Se é álbum, marca como ativo e armazena o comando
-    if (ehAlbum) {
-      albumQueue.marcarAlbumAtivo(albumId, '!' + gatilho);
-    }
-
-    // Resposta a álbum inteiro com !fig
-    const quoted = parser.obterQuoted(mensagem.message);
-    const contextInfo = parser.extrairContextInfo(mensagem);
-    if (
-      quoted &&
-      quoted.albumMessage &&
-      contextInfo.stanzaId
-    ) {
-      albumQueue.albunsAtivos.add(contextInfo.stanzaId);
-      await processarAlbumCompleto({
-        albumId: contextInfo.stanzaId,
-        sock,
-        processarMidia: async ({ msg, comando, sock: s, remetente: rem }) => {
-          const moduloComando = comandos.get(comando);
-          if (!moduloComando || !moduloComando.run) return;
-
-          const media = parser.obterMediaDireta(msg.message || {});
-          if (!media) return;
-
-          const buffer = await baixarMediaQuoted(
-            media,
-            parser.montarQuotedKey(msg, msg.key)
-          );
-
-          const { criarFigurinha, enviarFigurinha } =
-            await import('../services/stickerService.js');
-          const webp = await criarFigurinha(buffer);
-          await enviarFigurinha(s, rem, webp, msg);
-          registrarMensagemEnviada(msg.key?.id);
-        },
-      });
-      return;
-    }
-
-    // Descobre qual mídia o comando deve processar
-    const mediaDireta = parser.obterMediaDireta(mensagem.message);
-    const mediaQuoted = parser.temMediaValida(quoted) ? quoted : null;
-    const alvoMedia = mediaDireta || mediaQuoted;
-
-    // Monta quotedKey com participant para grupos
-    const quotedKey = parser.montarQuotedKey(mensagem, chave);
-
-    // Função de download compatível com Baileys (sempre envelope { key, message })
-    async function downloadMedia(mediaObj) {
-      if (mediaObj === mediaQuoted && quoted) {
-        return baixarMediaQuoted(quoted, quotedKey);
+  async function downloadBounded(target, maxBytes) {
+    const stream = await downloadMediaMessage(target, 'stream');
+    const chunks = [];
+    let total = 0;
+    for await (const chunk of stream) {
+      total += chunk.length;
+      if (total > maxBytes) {
+        stream.destroy();
+        const error = new Error('Media exceeds the configured download limit');
+        error.code = 'MEDIA_TOO_LARGE';
+        throw error;
       }
-      return baixarMedia(mediaObj, chave, mensagem);
+      chunks.push(chunk);
     }
+    return Buffer.concat(chunks, total);
+  }
 
-    // Contexto padronizado para os comandos
-    const ctx = {
+  function createContext(message, commandInfo, target, metadata) {
+    return {
       sock,
-      remetente,
-      mensagem,
-      chave,
-      args,
-      texto: textoLimpo,
-      media: alvoMedia,
-      downloadMedia,
-      reply: async (conteudo, opcoes = {}) => {
-        const resultado = await sock.sendMessage(remetente, conteudo, {
-          ...opcoes,
-          quoted: mensagem?.key ? mensagem : {},
-        });
-        registrarMensagemEnviada(resultado?.key?.id);
-      },
+      remetente: message.key.remoteJid,
+      mensagem: message,
+      chave: message.key,
+      args: commandInfo?.args || [],
+      texto: metadata.textoLimpo,
+      comando: commandInfo?.gatilho || null,
+      media: parser.obterMediaDireta(target.message),
+      metadata,
+      downloadMedia: maxBytes => downloadBounded(target, maxBytes),
+      reply: (content, options = {}) => send(message.key.remoteJid, content, message, options),
     };
+  }
 
+  async function executeCommand(message, commandInfo, target, metadata) {
+    const module = comandos.get(`!${commandInfo.gatilho}`);
+    if (!module) return;
+    console.log(`[command] !${commandInfo.gatilho} executed`);
     try {
-      await modulo.run(ctx);
-    } catch (erro) {
-      console.error(
-        `[message-handler] Error executing command !${gatilho}:`,
-        erro.message
-      );
+      await module.run(createContext(message, commandInfo, target, metadata));
+    } catch (error) {
+      console.error(`[command] !${commandInfo.gatilho} failed: ${error.message}`);
       try {
-        const resultadoErro = await sock.sendMessage(
-          remetente,
-          { text: 'Ocorreu um erro ao processar seu comando. Tente novamente.' },
-          { quoted: mensagem?.key ? mensagem : {} }
-        );
-        registrarMensagemEnviada(resultadoErro?.key?.id);
-      } catch (_) {
-        // falha ao avisar o erro; ignora para não derrubar o processo
+        await send(message.key.remoteJid, {
+          text: 'Não consegui processar o comando. Tente novamente com outra mídia.',
+        }, message);
+      } catch (replyError) {
+        console.error(`[command] Failed to send error reply: ${replyError.message}`);
       }
     }
+  }
 
-    // Se é álbum, processa as demais mídias já cacheadas sequencialmente
-    if (ehAlbum) {
-      await processarAlbumCompleto({
-        albumId,
-        sock,
-        processarMidia: async ({ msg, comando, sock: s, remetente: rem }) => {
-          const moduloComando = comandos.get(comando);
-          if (!moduloComando || !moduloComando.run) return;
-
-          const media = parser.obterMediaDireta(msg.message || {});
-          if (!media) return;
-
-          const buffer = await baixarMedia(
-            media,
-            msg.key,
-            msg
-          );
-
-          const { criarFigurinha, enviarFigurinha } =
-            await import('../services/stickerService.js');
-          const webp = await criarFigurinha(buffer);
-          await enviarFigurinha(s, rem, webp, msg);
-          registrarMensagemEnviada(msg.key?.id);
-        },
-      });
+  function cleanAlbums() {
+    const now = Date.now();
+    for (const [id, album] of albums) {
+      if (now - album.updatedAt <= ALBUM_TTL_MS) continue;
+      clearTimeout(album.timer);
+      albums.delete(id);
     }
   }
+
+  function addToAlbum(albumId, message) {
+    cleanAlbums();
+    const album = albums.get(albumId) || {
+      messages: [],
+      ids: new Set(),
+      processedIds: new Set(),
+      active: false,
+      sentCount: 0,
+      updatedAt: Date.now(),
+      timer: null,
+      commandInfo: null,
+      requestMessage: null,
+      requestMetadata: null,
+    };
+    if (!album.ids.has(message.key.id) && album.messages.length < MAX_ALBUM_CACHE) {
+      album.ids.add(message.key.id);
+      album.messages.push(message);
+    }
+    album.updatedAt = Date.now();
+    albums.set(albumId, album);
+    return album;
+  }
+
+  function flushAlbum(albumId) {
+    const album = albums.get(albumId);
+    if (!album?.active) return;
+    album.timer = null;
+    const pending = album.messages.filter(message => !album.processedIds.has(message.key.id));
+    const available = Math.max(0, maxLote - album.sentCount);
+    const batch = pending.slice(0, available);
+
+    if (!batch.length) {
+      if (!album.messages.length && album.requestMessage) {
+        void send(album.requestMessage.key.remoteJid, {
+          text: 'Não encontrei esse álbum no cache. Reenvie as mídias com a legenda !fig.',
+        }, album.requestMessage).catch(error => {
+          console.error(`[album] Failed to send cache warning: ${error.message}`);
+        });
+      }
+      return;
+    }
+
+    const tasks = batch.map(message => {
+      album.processedIds.add(message.key.id);
+      return () => executeCommand(message, album.commandInfo, targetFor(message), {
+        ...album.requestMetadata,
+        textoLimpo: album.commandInfo ? `!${album.commandInfo.gatilho}` : '',
+        senderJid: message.key.participant || message.key.remoteJid,
+      });
+    });
+    album.sentCount += batch.length;
+    album.updatedAt = Date.now();
+    void fila.enqueueBatch(tasks).catch(error => {
+      console.error(`[album] Batch failed: ${error.message}`);
+    });
+  }
+
+  function scheduleAlbum(albumId, album) {
+    clearTimeout(album.timer);
+    album.timer = setTimeout(() => {
+      try {
+        flushAlbum(albumId);
+      } catch (error) {
+        console.error(`[album] Failed to schedule batch: ${error.message}`);
+      }
+    }, ALBUM_DEBOUNCE_MS);
+    album.timer.unref();
+  }
+
+  async function processMessage(message) {
+    if (!message?.key || parser.ehMensagemStub(message) || parser.ehMensagemSistema(message)) return;
+    if (parser.ehStatusBroadcast(message.key) || sentMessageIds.has(message.key.id)) return;
+    if (parser.mensagemEhAntiga(message)) return;
+
+    const remoteJid = message.key.remoteJid || '';
+    if (!isAuthorizedSender(remoteJid)) return;
+    if (isRateLimited(remoteJid)) return;
+
+    if (messageCache && message.key?.id && message.message) {
+      messageCache.set({ remoteJid: message.key.remoteJid, id: message.key.id }, message.message);
+    }
+
+    const baseMetadata = parser.extrairMetadados(message);
+    const contextInfo = parser.extrairContextInfo(message);
+    const metadata = {
+      ...baseMetadata,
+      isMentionedBot: baseMetadata.isMentionedBot ||
+        contextInfo.mentionedJid?.some(jid => botJids.includes(jid)) || false,
+      isReplyToBot: baseMetadata.isReplyToBot || botJids.includes(contextInfo.participant),
+    };
+    const commandInfo = parser.extrairComando(metadata.textoLimpo);
+    const directMedia = parser.obterMediaDireta(message.message);
+    const albumId = directMedia && parser.extrairAlbumId(message);
+
+    if (albumId) {
+      const album = addToAlbum(albumId, message);
+      if (commandInfo && comandos.has(`!${commandInfo.gatilho}`)) {
+        album.active = true;
+        album.commandInfo = commandInfo;
+        album.requestMessage = message;
+        album.requestMetadata = metadata;
+      }
+      if (album.active) scheduleAlbum(albumId, album);
+      return;
+    }
+
+    if (commandInfo && comandos.has(`!${commandInfo.gatilho}`)) {
+      const quoted = parser.obterQuoted(message.message);
+      const contextInfo = parser.extrairContextInfo(message);
+      if (quoted?.albumMessage && contextInfo.stanzaId) {
+        const album = addToAlbum(contextInfo.stanzaId, message);
+        album.messages = album.messages.filter(item => item.key.id !== message.key.id);
+        album.ids.delete(message.key.id);
+        album.active = true;
+        album.commandInfo = commandInfo;
+        album.requestMessage = message;
+        album.requestMetadata = metadata;
+        scheduleAlbum(contextInfo.stanzaId, album);
+        return;
+      }
+
+      const target = targetFor(message, parser.temMediaValida(quoted) ? quoted : null);
+      void fila.enqueue(() => executeCommand(message, commandInfo, target, metadata));
+      return;
+    }
+
+    if (metadata.isMentionedBot || metadata.isReplyToBot) {
+      const ctx = createContext(message, null, targetFor(message), metadata);
+      await onFallbackMessage(ctx);
+    }
+  }
+
+  async function handler(event) {
+    if (event.type !== 'notify' && event.type !== 'append') return;
+    if (event.type === 'append' && (event.messages?.length || 0) > 2) return;
+    for (const message of event.messages || []) {
+      if (event.type === 'append' && !message?.key?.fromMe) continue;
+      try {
+        await processMessage(message);
+      } catch (error) {
+        console.error(`[messages] Handler error: ${error.message}`);
+      }
+    }
+  }
+
+  handler.close = () => {
+    sentMessageIds.clear();
+    for (const album of albums.values()) clearTimeout(album.timer);
+    albums.clear();
+  };
 
   return handler;
 }

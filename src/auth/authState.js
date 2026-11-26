@@ -1,0 +1,196 @@
+import Redis from 'ioredis';
+import {
+  BufferJSON,
+  initAuthCreds,
+  proto,
+  useMultiFileAuthState,
+} from '@whiskeysockets/baileys';
+import { rm } from 'node:fs/promises';
+
+function serialize(value) {
+  return JSON.stringify(value, BufferJSON.replacer);
+}
+
+function deserialize(value) {
+  return value ? JSON.parse(value, BufferJSON.reviver) : null;
+}
+
+function createRestClient(url, token) {
+  const baseUrl = url.replace(/\/$/, '');
+  if (!token) throw new Error('REDIS_TOKEN is required when REDIS_URL uses Upstash REST');
+
+  async function request(path, body) {
+    let lastError;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        const response = await fetch(`${baseUrl}${path}`, {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${token}`,
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(15000),
+        });
+        const payload = await response.json().catch(() => null);
+        if (response.ok) return payload;
+        lastError = new Error(`Upstash REST returned HTTP ${response.status}`);
+        if (response.status < 500 && response.status !== 429) {
+          lastError.noRetry = true;
+          throw lastError;
+        }
+      } catch (error) {
+        lastError = error;
+        if (error.noRetry) break;
+      }
+      if (attempt < 2) {
+        await new Promise(resolve => setTimeout(resolve, 250 * 2 ** attempt));
+      }
+    }
+    throw lastError;
+  }
+
+  return {
+    async command(args) {
+      const payload = await request('', args);
+      if (payload?.error) throw new Error(`Upstash REST: ${payload.error}`);
+      return payload?.result;
+    },
+    async pipeline(commands) {
+      if (!commands.length) return [];
+      const payload = await request('/pipeline', commands);
+      if (!Array.isArray(payload)) throw new Error('Invalid Upstash pipeline response');
+      for (const item of payload) {
+        if (item?.error) throw new Error(`Upstash REST: ${item.error}`);
+      }
+      return payload.map(item => item.result);
+    },
+    close: async () => {},
+  };
+}
+
+function createTcpClient(url) {
+  const client = new Redis(url, {
+    lazyConnect: true,
+    maxRetriesPerRequest: 2,
+    enableOfflineQueue: true,
+    connectTimeout: 10000,
+    keepAlive: 30000,
+  });
+  client.on('error', error => {
+    console.error(`[auth] Redis connection error: ${error.message}`);
+  });
+
+  return {
+    command: args => client.call(...args),
+    pipeline: async commands => {
+      if (!commands.length) return [];
+      const results = await client.pipeline(commands).exec();
+      return results.map(([error, result]) => {
+        if (error) throw error;
+        return result;
+      });
+    },
+    async close() {
+      if (client.status === 'wait') return;
+      try {
+        await client.quit();
+      } catch {
+        client.disconnect();
+      }
+    },
+  };
+}
+
+function createRedisAuth(redisUrl, token, prefix) {
+  const client = /^https?:\/\//i.test(redisUrl)
+    ? createRestClient(redisUrl, token)
+    : createTcpClient(redisUrl);
+  const credsKey = `${prefix}creds`;
+  const keyFor = (type, id) => `${prefix}${type}:${id}`;
+  let credsWrite = Promise.resolve();
+
+  async function clearSession() {
+    let cursor = '0';
+    do {
+      const result = await client.command(['SCAN', cursor, 'MATCH', `${prefix}*`, 'COUNT', 100]);
+      cursor = String(result?.[0] ?? '0');
+      const keys = result?.[1] || [];
+      if (keys.length) await client.command(['DEL', ...keys]);
+    } while (cursor !== '0');
+  }
+
+  return {
+    close: client.close,
+    async load() {
+      const creds = deserialize(await client.command(['GET', credsKey])) || initAuthCreds();
+      const state = {
+        creds,
+        keys: {
+          async get(type, ids) {
+            if (!ids.length) return {};
+            const values = await client.command(['MGET', ...ids.map(id => keyFor(type, id))]);
+            const data = {};
+            for (let index = 0; index < ids.length; index += 1) {
+              let value = deserialize(values?.[index]);
+              if (type === 'app-state-sync-key' && value) {
+                value = proto.Message.AppStateSyncKeyData.fromObject(value);
+              }
+              data[ids[index]] = value;
+            }
+            return data;
+          },
+          async set(data) {
+            const commands = [];
+            for (const [type, entries] of Object.entries(data)) {
+              for (const [id, value] of Object.entries(entries || {})) {
+                commands.push(value
+                  ? ['SET', keyFor(type, id), serialize(value)]
+                  : ['DEL', keyFor(type, id)]);
+              }
+            }
+            await client.pipeline(commands);
+          },
+          clear: clearSession,
+        },
+      };
+
+      return {
+        state,
+        backend: 'redis',
+        hasSession: Boolean(creds.registered),
+        saveCreds() {
+          const snapshot = serialize(creds);
+          credsWrite = credsWrite.catch(() => {}).then(() => client.command(['SET', credsKey, snapshot]));
+          return credsWrite;
+        },
+        clearSession,
+        close: client.close,
+      };
+    },
+  };
+}
+
+export async function createAuthState(config) {
+  if (!config.redisUrl) {
+    const auth = await useMultiFileAuthState('./auth_info');
+    return {
+      ...auth,
+      backend: 'file',
+      hasSession: Boolean(auth.state.creds.registered),
+      async clearSession() {
+        await rm('./auth_info', { recursive: true, force: true });
+      },
+      close: async () => {},
+    };
+  }
+
+  const redis = createRedisAuth(config.redisUrl, config.redisToken, config.redisPrefix);
+  try {
+    return await redis.load();
+  } catch (error) {
+    console.error(`[auth] Failed to load Redis session (${error.code || error.name || 'network error'})`);
+    await redis.close().catch(() => {});
+    throw error;
+  }
+}
