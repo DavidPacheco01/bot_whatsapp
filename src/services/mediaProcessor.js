@@ -15,9 +15,16 @@ const TRANSPARENT_FILTER =
 const BLACK_FILTER =
   'scale=512:512:force_original_aspect_ratio=decrease:flags=lanczos,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=black,format=yuv420p';
 
-// Filtro específico para conteúdo animado (inclui fps=15 no início)
+// Filtro específico para conteúdo animado (fps=10 para reduzir tamanho)
 const ANIMATED_FILTER =
-  'fps=15,scale=512:512:force_original_aspect_ratio=decrease:flags=lanczos,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000,format=rgba';
+  'fps=10,scale=512:512:force_original_aspect_ratio=decrease:flags=lanczos,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000,format=rgba';
+
+// Limite mais agressivo para WebP animado (~500 KB é o teto seguro do WhatsApp)
+const MAX_ANIMATED_WEBP_BYTES = 480 * 1024;
+
+// Filtro para conteúdo animado em 384x384 (fallback quando excede o limite de tamanho)
+const ANIMATED_FILTER_384 =
+  'fps=8,scale=384:384:force_original_aspect_ratio=decrease:flags=lanczos,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000,format=rgba';
 
 function runBinary(command, args, timeoutMs = PROCESS_TIMEOUT_MS) {
   return new Promise((resolve, reject) => {
@@ -171,24 +178,25 @@ async function encodeStatic(temp, input, options) {
 async function encodeAnimated(temp, input, options) {
   const output = temp.path('sticker.webp');
   const attempts = [
-    { quality: 70, fps: 15 },
-    { quality: 55, fps: 15 },
-    { quality: 35, fps: 12 },
-    { quality: 25, fps: 10 },
+    { quality: 50, fps: 10, filter: ANIMATED_FILTER, duration: 5 },
+    { quality: 35, fps: 10, filter: ANIMATED_FILTER, duration: 5 },
+    { quality: 25, fps: 8,  filter: ANIMATED_FILTER, duration: 5 },
+    { quality: 35, fps: 8,  filter: ANIMATED_FILTER_384, duration: 5 },
+    { quality: 20, fps: 6,  filter: ANIMATED_FILTER_384, duration: 5 },
   ];
 
-  for (const { quality, fps } of attempts) {
+  for (const { quality, fps, filter, duration } of attempts) {
     await runBinary('ffmpeg', ffmpegArguments(input, output, [
-      '-an', '-sn', '-dn', '-t', String(MAX_DURATION_SECONDS),
-      '-vf', ANIMATED_FILTER, '-r', String(fps),
+      '-an', '-sn', '-dn', '-t', String(duration),
+      '-vf', filter, '-r', String(fps),
       '-c:v', 'libwebp', '-lossless', '0', '-q:v', String(quality),
-      '-compression_level', '4', '-loop', '0', '-preset', 'default',
+      '-compression_level', '6', '-loop', '0', '-preset', 'default',
     ]));
     const sticker = await injectExif(await temp.read('sticker.webp'), options);
     await validateWebP(sticker, `animated sticker q=${quality} fps=${fps}`);
-    if (sticker.length <= MAX_WEBP_BYTES) return sticker;
+    if (sticker.length <= MAX_ANIMATED_WEBP_BYTES) return sticker;
   }
-  throw new Error('Animated sticker exceeds 900 KB after compression');
+  throw new Error('Animated sticker exceeds 480 KB after compression');
 }
 
 async function encodeSoundSticker(temp, input) {

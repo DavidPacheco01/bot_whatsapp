@@ -243,14 +243,45 @@ export function criarMessageHandler({
     album.timer.unref();
   }
 
+  function normalizeJid(jid) {
+    if (!jid) return '';
+    // Baileys v7 pode entregar remoteJid no formato @lid; normaliza para @s.whatsapp.net
+    // quando houver participantAlt / remoteJidAlt disponíveis. A comparação de autorização
+    // funciona contra o número base (sem sufixo de servidor).
+    const userPart = jid.replace(/@.*$/, '');
+    return userPart;
+  }
+
   async function processMessage(message) {
     if (!message?.key || parser.ehMensagemStub(message) || parser.ehMensagemSistema(message)) return;
     if (parser.ehStatusBroadcast(message.key) || sentMessageIds.has(message.key.id)) return;
     if (parser.mensagemEhAntiga(message)) return;
 
     const remoteJid = message.key.remoteJid || '';
-    if (!isAuthorizedSender(remoteJid)) return;
-    if (isRateLimited(remoteJid)) return;
+    const remoteJidAlt = message.key.remoteJidAlt || '';
+    const participantAlt = message.key.participantAlt || '';
+    const jidUser = normalizeJid(remoteJid || remoteJidAlt || participantAlt);
+
+    // Log limpo (sem conteúdo sensível) para mensagens com prefixo !
+    const textoLimpo = parser.normalizarTexto(parser.obterTexto(message.message));
+    if (textoLimpo.startsWith('!')) {
+      const jidType = remoteJid.includes('@lid') ? '@lid' : remoteJid.includes('@g.us') ? '@g.us' : '@s.whatsapp.net';
+      console.log(`[msg] !command remoteJid=${jidType} authorized=${isAuthorizedSender(jidUser)}`);
+    }
+
+    if (!isAuthorizedSender(jidUser)) {
+      if (textoLimpo.startsWith('!')) {
+        console.log(`[msg] discarded: unauthorized sender jid=${jidUser}`);
+      }
+      return;
+    }
+
+    if (isRateLimited(jidUser)) {
+      if (textoLimpo.startsWith('!')) {
+        console.log(`[msg] discarded: rate limited sender jid=${jidUser}`);
+      }
+      return;
+    }
 
     if (messageCache && message.key?.id && message.message) {
       messageCache.set({ remoteJid: message.key.remoteJid, id: message.key.id }, message.message);
@@ -296,6 +327,11 @@ export function criarMessageHandler({
       }
 
       const target = targetFor(message, parser.temMediaValida(quoted) ? quoted : null);
+      // Rate limiting aplicado apenas quando há comando válido a ser executado
+      if (isRateLimited(jidUser)) {
+        console.log(`[msg] discarded: rate limited on command !${commandInfo.gatilho} sender jid=${jidUser}`);
+        return;
+      }
       void fila.enqueue(() => executeCommand(message, commandInfo, target, metadata));
       return;
     }
