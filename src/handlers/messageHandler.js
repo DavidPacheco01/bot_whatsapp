@@ -253,9 +253,12 @@ export function criarMessageHandler({
   }
 
   async function processMessage(message) {
-    if (!message?.key || parser.ehMensagemStub(message) || parser.ehMensagemSistema(message)) return;
-    if (parser.ehStatusBroadcast(message.key) || sentMessageIds.has(message.key.id)) return;
+    if (!message?.key || parser.ehMensagemSistema(message)) return;
+    if (parser.ehStatusBroadcast(message.key)) return;
     if (parser.mensagemEhAntiga(message)) return;
+
+    // Descarte loop: mensagens enviadas pelo próprio bot (já registradas em sentMessageIds)
+    if (message.key.fromMe && sentMessageIds.has(message.key.id)) return;
 
     const remoteJid = message.key.remoteJid || '';
     const remoteJidAlt = message.key.remoteJidAlt || '';
@@ -276,10 +279,9 @@ export function criarMessageHandler({
       return;
     }
 
-    if (isRateLimited(jidUser)) {
-      if (textoLimpo.startsWith('!')) {
-        console.log(`[msg] discarded: rate limited sender jid=${jidUser}`);
-      }
+    // Rate limit aplicado apenas quando há comando ! a ser executado
+    if (textoLimpo.startsWith('!') && isRateLimited(jidUser)) {
+      console.log(`[msg] discarded: rate limited sender jid=${jidUser}`);
       return;
     }
 
@@ -327,11 +329,6 @@ export function criarMessageHandler({
       }
 
       const target = targetFor(message, parser.temMediaValida(quoted) ? quoted : null);
-      // Rate limiting aplicado apenas quando há comando válido a ser executado
-      if (isRateLimited(jidUser)) {
-        console.log(`[msg] discarded: rate limited on command !${commandInfo.gatilho} sender jid=${jidUser}`);
-        return;
-      }
       void fila.enqueue(() => executeCommand(message, commandInfo, target, metadata));
       return;
     }
@@ -346,7 +343,8 @@ export function criarMessageHandler({
     if (event.type !== 'notify' && event.type !== 'append') return;
     if (event.type === 'append' && (event.messages?.length || 0) > 2) return;
     for (const message of event.messages || []) {
-      if (event.type === 'append' && !message?.key?.fromMe) continue;
+      const upsertType = event.type;
+      console.log(`[upsert] type=${upsertType} fromMe=${message?.key?.fromMe} remoteJid=${message?.key?.remoteJid} alt=${message?.key?.remoteJidAlt || '-'} keys=${Object.keys(message?.message || {}).join(',')}`);
       try {
         await processMessage(message);
       } catch (error) {

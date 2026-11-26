@@ -46,7 +46,7 @@ test('handler accepts append event and executes command when fromMe is true', as
   ]);
 });
 
-test('handler ignores append event when fromMe is false', async () => {
+test('handler executes append event when fromMe is false', async () => {
   const { handler, calls } = handlerSetup();
 
   await handler({
@@ -60,7 +60,9 @@ test('handler ignores append event when fromMe is false', async () => {
   });
   await tick();
 
-  assert.deepEqual(calls, []);
+  assert.deepEqual(calls, [
+    { comando: 'fig', remetente: '5541999999999@s.whatsapp.net' },
+  ]);
 });
 
 test('handler ignores append event when key.id was already sent by the bot (anti-loop)', async () => {
