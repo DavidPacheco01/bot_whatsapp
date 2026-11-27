@@ -146,7 +146,7 @@ export function startConnection({ config, comandos, fila, onStatusChange }) {
         browser: Browsers.ubuntu('Chrome'),
         syncFullHistory: false,
         shouldSyncHistoryMessage: () => false,
-        markOnlineOnConnect: false,
+        markOnlineOnConnect: true,
         enableRecentMessageCache: false,
         getMessage: async (key) => messageCache.get(key),
       });
@@ -210,7 +210,12 @@ export function startConnection({ config, comandos, fila, onStatusChange }) {
       clearTimeout(reconnectTimer);
       reconnectTimer = null;
       const sock = activeSocket;
-      if (sock) await sock.end().catch(() => {});
+      if (sock) {
+        await Promise.race([
+          sock.end().catch(() => {}),
+          new Promise(resolve => setTimeout(resolve, 2000)),
+        ]);
+      }
       await closeCurrent();
       onStatusChange('disconnected');
     },
