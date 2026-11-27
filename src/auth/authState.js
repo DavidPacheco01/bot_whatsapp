@@ -128,9 +128,7 @@ function createRedisAuth(redisUrl, token, prefix) {
     } while (cursor !== '0');
   }
 
-  return {
-    close: client.close,
-    async acquireConnectionLease(onLost = () => {}) {
+  async function acquireConnectionLease(onLost = () => {}) {
       const token = randomUUID();
       const acquired = await client.command([
         'SET', connectionLockKey, token, 'NX', 'PX', String(connectionLockTtlMs),
@@ -178,7 +176,11 @@ function createRedisAuth(redisUrl, token, prefix) {
           ]);
         },
       };
-    },
+  }
+
+  return {
+    close: client.close,
+    acquireConnectionLease,
     async load() {
       const creds = deserialize(await client.command(['GET', credsKey])) || initAuthCreds();
       const state = {
@@ -230,7 +232,7 @@ function createRedisAuth(redisUrl, token, prefix) {
       return {
         state,
         backend: 'redis',
-        acquireConnectionLease: redis.acquireConnectionLease,
+        acquireConnectionLease,
         // QR pairing can persist a linked-device identity without setting the
         // phone-registration flag used by pairing-code sessions.
         hasSession: Boolean(creds.registered || creds.me?.id),
