@@ -208,7 +208,8 @@ async function extractAudio(temp, input, duration) {
   await runBinary('ffmpeg', ffmpegArguments(input, output, [
     '-map', '0:a:0', '-vn', '-sn', '-dn', '-t', duration.toFixed(3),
     '-c:a', 'libopus', '-application', 'audio', '-b:a', '64k',
-    '-ar', '48000', '-ac', '1', '-map_metadata', '-1', '-f', 'ogg',
+    '-ar', '48000', '-ac', '1', '-avoid_negative_ts', 'make_zero',
+    '-map_metadata', '-1', '-f', 'ogg',
   ]));
   return temp.read('audio.ogg');
 }
