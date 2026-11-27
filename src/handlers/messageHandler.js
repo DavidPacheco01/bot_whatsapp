@@ -93,8 +93,17 @@ export function criarMessageHandler({
   messageCache,
 }) {
   const sentMessageIds = createSentMessageIds();
+  const pendingStickerAcks = new Set();
   const albums = new Map();
   const rateLimits = new Map();
+
+  sock.ev.on('messages.update', updates => {
+    for (const { key, update } of updates || []) {
+      if (!key?.fromMe || !pendingStickerAcks.has(key.id)) continue;
+      console.log(`[sticker] delivery status=${update?.status ?? 'unknown'} remoteJid=${key.remoteJid}`);
+      if (Number(update?.status) >= 3) pendingStickerAcks.delete(key.id);
+    }
+  });
 
   function isRateLimited(remoteJid) {
     const now = Date.now();
@@ -117,6 +126,11 @@ export function criarMessageHandler({
       sentMessageIds.add(result?.key?.id);
       if (messageCache && result?.key?.id) {
         messageCache.set({ remoteJid, id: result.key.id }, content);
+      }
+      if (content?.sticker && result?.key?.id) {
+        pendingStickerAcks.add(result.key.id);
+        setTimeout(() => pendingStickerAcks.delete(result.key.id), 10 * 60 * 1000).unref();
+        console.log(`[sticker] relay accepted remoteJid=${remoteJid} status=${result.status ?? 'unknown'}`);
       }
       return result;
     });
