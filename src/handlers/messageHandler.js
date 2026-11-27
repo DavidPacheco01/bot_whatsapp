@@ -12,6 +12,25 @@ const MAX_ALBUM_CACHE = 30;
 const RATE_LIMIT_WINDOW_MS = 60 * 1000;
 const RATE_LIMIT_MAX = 30;
 
+const MESSAGE_WRAPPERS = [
+  'deviceSentMessage',
+  'ephemeralMessage',
+  'viewOnceMessage',
+  'viewOnceMessageV2',
+];
+
+export function unwrapMessage(message) {
+  let current = message?.message;
+  const visited = new Set();
+  while (current && typeof current === 'object' && !visited.has(current)) {
+    visited.add(current);
+    const wrapper = MESSAGE_WRAPPERS.find(key => current[key]?.message);
+    if (!wrapper) break;
+    current = current[wrapper].message;
+  }
+  return current || null;
+}
+
 export async function carregarComandos(commandsDir) {
   const commands = new Map();
   let files;
@@ -108,10 +127,11 @@ export function criarMessageHandler({
     });
   }
 
-  function targetFor(message, quoted = null) {
+  function targetFor(message, quoted = null, content = null) {
+    const msgContent = content !== null && content !== undefined ? content : message.message;
     return quoted
       ? { key: parser.montarQuotedKey(message, message.key), message: quoted }
-      : { key: message.key, message: message.message };
+      : { key: message.key, message: msgContent };
   }
 
   async function downloadBounded(target, maxBytes) {
@@ -252,7 +272,7 @@ export function criarMessageHandler({
     return userPart;
   }
 
-  async function processMessage(message) {
+  async function processMessage(message, content) {
     if (!message?.key || parser.ehMensagemSistema(message)) return;
     if (parser.ehStatusBroadcast(message.key)) return;
     if (parser.mensagemEhAntiga(message)) return;
@@ -266,7 +286,7 @@ export function criarMessageHandler({
     const jidUser = normalizeJid(remoteJid || remoteJidAlt || participantAlt);
 
     // Log limpo (sem conteúdo sensível) para mensagens com prefixo !
-    const textoLimpo = parser.normalizarTexto(parser.obterTexto(message.message));
+    const textoLimpo = parser.normalizarTexto(parser.obterTexto(content));
     if (textoLimpo.startsWith('!')) {
       const jidType = remoteJid.includes('@lid') ? '@lid' : remoteJid.includes('@g.us') ? '@g.us' : '@s.whatsapp.net';
       console.log(`[msg] !command remoteJid=${jidType} authorized=${isAuthorizedSender(jidUser)}`);
@@ -285,8 +305,8 @@ export function criarMessageHandler({
       return;
     }
 
-    if (messageCache && message.key?.id && message.message) {
-      messageCache.set({ remoteJid: message.key.remoteJid, id: message.key.id }, message.message);
+    if (messageCache && message.key?.id && content) {
+      messageCache.set({ remoteJid: message.key.remoteJid, id: message.key.id }, content);
     }
 
     const baseMetadata = parser.extrairMetadados(message);
@@ -298,7 +318,7 @@ export function criarMessageHandler({
       isReplyToBot: baseMetadata.isReplyToBot || botJids.includes(contextInfo.participant),
     };
     const commandInfo = parser.extrairComando(metadata.textoLimpo);
-    const directMedia = parser.obterMediaDireta(message.message);
+    const directMedia = parser.obterMediaDireta(content);
     const albumId = directMedia && parser.extrairAlbumId(message);
 
     if (albumId) {
@@ -314,7 +334,7 @@ export function criarMessageHandler({
     }
 
     if (commandInfo && comandos.has(`!${commandInfo.gatilho}`)) {
-      const quoted = parser.obterQuoted(message.message);
+      const quoted = parser.obterQuoted(content);
       const contextInfo = parser.extrairContextInfo(message);
       if (quoted?.albumMessage && contextInfo.stanzaId) {
         const album = addToAlbum(contextInfo.stanzaId, message);
@@ -328,13 +348,13 @@ export function criarMessageHandler({
         return;
       }
 
-      const target = targetFor(message, parser.temMediaValida(quoted) ? quoted : null);
+      const target = targetFor(message, parser.temMediaValida(quoted) ? quoted : null, content);
       void fila.enqueue(() => executeCommand(message, commandInfo, target, metadata));
       return;
     }
 
     if (metadata.isMentionedBot || metadata.isReplyToBot) {
-      const ctx = createContext(message, null, targetFor(message), metadata);
+      const ctx = createContext(message, null, targetFor(message, null, content), metadata);
       await onFallbackMessage(ctx);
     }
   }
@@ -344,9 +364,25 @@ export function criarMessageHandler({
     if (event.type === 'append' && (event.messages?.length || 0) > 2) return;
     for (const message of event.messages || []) {
       const upsertType = event.type;
-      console.log(`[upsert] type=${upsertType} fromMe=${message?.key?.fromMe} remoteJid=${message?.key?.remoteJid} alt=${message?.key?.remoteJidAlt || '-'} keys=${Object.keys(message?.message || {}).join(',')}`);
+      const content = unwrapMessage(message);
+
+      // Ignorar silenciosamente eventos sem conteúdo (recibos/pings de protocolo),
+      // registrando o stubType quando for relevante.
+      if (!content) {
+        const stubType = message?.message?.protocolMessage
+          ? 'protocol'
+          : message?.message?.senderKeyDistributionMessage
+            ? 'senderKeyDistribution'
+            : null;
+        if (stubType) {
+          console.log(`[upsert] type=${upsertType} fromMe=${message?.key?.fromMe} remoteJid=${message?.key?.remoteJid} alt=${message?.key?.remoteJidAlt || '-'} stubType=${stubType} keys=`);
+        }
+        continue;
+      }
+
+      console.log(`[upsert] type=${upsertType} fromMe=${message?.key?.fromMe} remoteJid=${message?.key?.remoteJid} alt=${message?.key?.remoteJidAlt || '-'} keys=${Object.keys(content).join(',')}`);
       try {
-        await processMessage(message);
+        await processMessage(message, content);
       } catch (error) {
         console.error(`[messages] Handler error: ${error.message}`);
       }

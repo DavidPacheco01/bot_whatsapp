@@ -93,3 +93,68 @@ test('handler ignores append event when key.id was already sent by the bot (anti
 
   assert.equal(calls.length, 1);
 });
+
+test('handler executes command from imageMessage inside deviceSentMessage.message (fromMe=true)', async () => {
+  const { handler, calls } = handlerSetup();
+
+  await handler({
+    type: 'notify',
+    messages: [
+      {
+        key: { remoteJid: '5541999999999@lid', id: 'msg-1', fromMe: true },
+        message: {
+          deviceSentMessage: {
+            message: {
+              imageMessage: { caption: '!fig' },
+            },
+          },
+        },
+      },
+    ],
+  });
+  await tick();
+
+  assert.deepEqual(calls, [
+    { comando: 'fig', remetente: '5541999999999@lid' },
+  ]);
+});
+
+test('handler executes command from conversation inside ephemeralMessage.message', async () => {
+  const { handler, calls } = handlerSetup();
+
+  await handler({
+    type: 'notify',
+    messages: [
+      {
+        key: { remoteJid: '5541999999999@s.whatsapp.net', id: 'msg-2', fromMe: false },
+        message: {
+          ephemeralMessage: {
+            message: {
+              conversation: '!fig',
+            },
+          },
+        },
+      },
+    ],
+  });
+  await tick();
+
+  assert.deepEqual(calls, [
+    { comando: 'fig', remetente: '5541999999999@s.whatsapp.net' },
+  ]);
+});
+
+test('handler ignores event without message (keys=vazio) without rate limit or error', async () => {
+  const { handler, calls } = handlerSetup();
+
+  await handler({
+    type: 'notify',
+    messages: [
+      { key: { remoteJid: '5541999999999@s.whatsapp.net', id: 'msg-3', fromMe: false } },
+      { key: { remoteJid: '5541999999999@s.whatsapp.net', id: 'msg-4', fromMe: false } },
+    ],
+  });
+  await tick();
+
+  assert.deepEqual(calls, []);
+});

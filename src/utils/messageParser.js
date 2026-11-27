@@ -1,5 +1,6 @@
 const MAX_MESSAGE_AGE_SECONDS = 300;
 const WRAPPERS = [
+  'deviceSentMessage',
   'ephemeralMessage',
   'viewOnceMessage',
   'viewOnceMessageV2',
