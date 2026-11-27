@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import WebP from 'node-webpmux';
 import { withTempDirectory } from '../utils/tempFile.js';
 
-const MAX_DURATION_SECONDS = 5;
+const MAX_DURATION_SECONDS = 10;
 const PROCESS_TIMEOUT_MS = 25000;
 const MAX_INPUT_PIXELS = 40_000_000;
 const MAX_WEBP_BYTES = 900 * 1024;
@@ -173,11 +173,11 @@ async function encodeStatic(temp, input, options) {
 async function encodeAnimated(temp, input, options) {
   const output = temp.path('sticker.webp');
   const attempts = [
-    { quality: 50, fps: 10, filter: ANIMATED_FILTER, duration: 5 },
-    { quality: 35, fps: 10, filter: ANIMATED_FILTER, duration: 5 },
-    { quality: 25, fps: 8,  filter: ANIMATED_FILTER, duration: 5 },
-    { quality: 35, fps: 8,  filter: ANIMATED_FILTER_384, duration: 5 },
-    { quality: 20, fps: 6,  filter: ANIMATED_FILTER_384, duration: 5 },
+    { quality: 50, fps: 10, filter: ANIMATED_FILTER, duration: MAX_DURATION_SECONDS },
+    { quality: 35, fps: 10, filter: ANIMATED_FILTER, duration: MAX_DURATION_SECONDS },
+    { quality: 25, fps: 8,  filter: ANIMATED_FILTER, duration: MAX_DURATION_SECONDS },
+    { quality: 35, fps: 8,  filter: ANIMATED_FILTER_384, duration: MAX_DURATION_SECONDS },
+    { quality: 20, fps: 6,  filter: ANIMATED_FILTER_384, duration: MAX_DURATION_SECONDS },
   ];
 
   for (const { quality, fps, filter, duration } of attempts) {
@@ -197,7 +197,7 @@ async function encodeAnimated(temp, input, options) {
 async function extractAudio(temp, input) {
   const output = temp.path('audio.ogg');
   await runBinary('ffmpeg', ffmpegArguments(input, output, [
-    '-vn', '-sn', '-dn', '-t', '5',
+    '-vn', '-sn', '-dn', '-t', String(MAX_DURATION_SECONDS),
     '-c:a', 'libopus', '-b:a', '48k', '-ar', '48000', '-ac', '1',
   ]));
   return temp.read('audio.ogg');
