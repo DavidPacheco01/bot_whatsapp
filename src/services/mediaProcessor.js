@@ -11,16 +11,16 @@ const MAX_WEBP_BYTES = 900 * 1024;
 // Filtro de pixels para WebP (estático e animado) — RGBA em vez de yuva420p
 const TRANSPARENT_FILTER =
   'scale=512:512:force_original_aspect_ratio=decrease:flags=lanczos,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000,format=rgba';
-// Filtro específico para conteúdo animado (fps=10 para reduzir tamanho)
+// A taxa de quadros é aplicada por tentativa para ajustar fluidez ao limite de tamanho.
 const ANIMATED_FILTER =
-  'fps=10,scale=512:512:force_original_aspect_ratio=decrease:flags=lanczos,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000,format=rgba';
+  'scale=512:512:force_original_aspect_ratio=decrease:flags=lanczos,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000,format=rgba';
 
 // Limite mais agressivo para WebP animado (~500 KB é o teto seguro do WhatsApp)
 const MAX_ANIMATED_WEBP_BYTES = 480 * 1024;
 
 // Filtro para conteúdo animado em 384x384 (fallback quando excede o limite de tamanho)
 const ANIMATED_FILTER_384 =
-  'fps=8,scale=384:384:force_original_aspect_ratio=decrease:flags=lanczos,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000,format=rgba';
+  'scale=384:384:force_original_aspect_ratio=decrease:flags=lanczos,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000,format=rgba';
 
 function runBinary(command, args, timeoutMs = PROCESS_TIMEOUT_MS) {
   return new Promise((resolve, reject) => {
@@ -173,20 +173,26 @@ async function encodeStatic(temp, input, options) {
 async function encodeAnimated(temp, input, options) {
   const output = temp.path('sticker.webp');
   const attempts = [
+    { quality: 55, fps: 15, filter: ANIMATED_FILTER, duration: MAX_DURATION_SECONDS },
+    { quality: 50, fps: 12, filter: ANIMATED_FILTER, duration: MAX_DURATION_SECONDS },
     { quality: 50, fps: 10, filter: ANIMATED_FILTER, duration: MAX_DURATION_SECONDS },
-    { quality: 35, fps: 10, filter: ANIMATED_FILTER, duration: MAX_DURATION_SECONDS },
     { quality: 25, fps: 8,  filter: ANIMATED_FILTER, duration: MAX_DURATION_SECONDS },
-    { quality: 35, fps: 8,  filter: ANIMATED_FILTER_384, duration: MAX_DURATION_SECONDS },
     { quality: 20, fps: 6,  filter: ANIMATED_FILTER_384, duration: MAX_DURATION_SECONDS },
   ];
 
   for (const { quality, fps, filter, duration } of attempts) {
-    await runBinary('ffmpeg', ffmpegArguments(input, output, [
-      '-an', '-sn', '-dn', '-t', String(duration),
-      '-vf', filter, '-r', String(fps),
-      '-c:v', 'libwebp', '-lossless', '0', '-q:v', String(quality),
-      '-compression_level', '6', '-loop', '0', '-preset', 'default',
-    ]));
+    try {
+      await runBinary('ffmpeg', ffmpegArguments(input, output, [
+        '-an', '-sn', '-dn', '-t', String(duration),
+        '-vf', `fps=${fps},${filter}`,
+        '-c:v', 'libwebp', '-lossless', '0', '-q:v', String(quality),
+        '-compression_level', '6', '-loop', '0', '-preset', 'default',
+      ]));
+    } catch (error) {
+      if (!error.message.includes('timed out')) throw error;
+      console.warn(`[media] Animated encode timed out at ${fps} fps; trying a lighter preset`);
+      continue;
+    }
     const sticker = await injectExif(await temp.read('sticker.webp'), options);
     await validateWebP(sticker, `animated sticker q=${quality} fps=${fps}`);
     if (sticker.length <= MAX_ANIMATED_WEBP_BYTES) return sticker;
