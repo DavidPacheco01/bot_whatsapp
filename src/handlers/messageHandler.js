@@ -91,7 +91,6 @@ export function criarMessageHandler({
   maxLote = 15,
   botJids = [],
   messageCache,
-  authorizedNumbers = [],
 }) {
   const sentMessageIds = createSentMessageIds();
   const albums = new Map();
@@ -111,11 +110,6 @@ export function criarMessageHandler({
     }
     entry.count += 1;
     return entry.count > RATE_LIMIT_MAX;
-  }
-
-  function isAuthorizedSender(remoteJid) {
-    if (authorizedNumbers.length === 0) return true;
-    return authorizedNumbers.includes(remoteJid);
   }
 
   function send(remoteJid, content, quoted, options = {}) {
@@ -292,14 +286,7 @@ export function criarMessageHandler({
     const textoLimpo = parser.normalizarTexto(parser.obterTexto(content));
     if (textoLimpo.startsWith('!')) {
       const jidType = remoteJid.includes('@lid') ? '@lid' : remoteJid.includes('@g.us') ? '@g.us' : '@s.whatsapp.net';
-      console.log(`[msg] !command remoteJid=${jidType} authorized=${isAuthorizedSender(jidUser)}`);
-    }
-
-    if (!isAuthorizedSender(jidUser)) {
-      if (textoLimpo.startsWith('!')) {
-        console.log(`[msg] discarded: unauthorized sender jid=${jidUser}`);
-      }
-      return;
+      console.log(`[msg] !command remoteJid=${jidType}`);
     }
 
     // Rate limit aplicado apenas quando há comando ! a ser executado

@@ -151,7 +151,7 @@ export function startConnection({ config, comandos, fila, onStatusChange }) {
         getMessage: async (key) => messageCache.get(key),
       });
       activeSocket = sock;
-      activeHandler = criarMessageHandler({ sock, comandos, fila, botJids, maxLote: config.maxBatchSize, messageCache, authorizedNumbers: config.authorizedNumbers });
+      activeHandler = criarMessageHandler({ sock, comandos, fila, botJids, maxLote: config.maxBatchSize, messageCache });
 
       sock.ev.on('creds.update', () => {
         void auth.saveCreds().catch(error => {

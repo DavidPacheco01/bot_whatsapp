@@ -50,7 +50,6 @@ export const config = Object.freeze({
   port: integerEnv('PORT', 7860, { min: 1, max: 65535 }),
   healthBindAddress: process.env.HEALTH_BIND_ADDRESS?.trim() || '0.0.0.0',
   healthToken: process.env.HEALTH_TOKEN?.trim() || '',
-  authorizedNumbers: listEnv('AUTHORIZED_NUMBERS'),
   taskDelayMs: integerEnv('TASK_DELAY_MS', 1200, { min: 0, max: 60000 }),
   maxBatchSize: integerEnv('MAX_BATCH_SIZE', 15, { min: 1, max: 15 }),
   maxImageBytes: integerEnv('MAX_IMAGE_MB', 10, { min: 1, max: 25 }) * 1024 * 1024,
