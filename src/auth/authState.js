@@ -158,7 +158,9 @@ function createRedisAuth(redisUrl, token, prefix) {
       return {
         state,
         backend: 'redis',
-        hasSession: Boolean(creds.registered),
+        // QR pairing can persist a linked-device identity without setting the
+        // phone-registration flag used by pairing-code sessions.
+        hasSession: Boolean(creds.registered || creds.me?.id),
         saveCreds() {
           const snapshot = serialize(creds);
           credsWrite = credsWrite.catch(() => {}).then(() => client.command(['SET', credsKey, snapshot]));
@@ -177,7 +179,7 @@ export async function createAuthState(config) {
     return {
       ...auth,
       backend: 'file',
-      hasSession: Boolean(auth.state.creds.registered),
+      hasSession: Boolean(auth.state.creds.registered || auth.state.creds.me?.id),
       async clearSession() {
         await rm('./auth_info', { recursive: true, force: true });
       },
