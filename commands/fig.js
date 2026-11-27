@@ -1,5 +1,5 @@
 import { config } from '../src/config.js';
-import { criarFallbackDeAudio, processarMidia } from '../src/services/mediaProcessor.js';
+import { processarMidia } from '../src/services/mediaProcessor.js';
 
 export const nome = 'fig';
 export const aliases = ['figurinha', 's', 'sticker', 'figsom'];
@@ -66,19 +66,5 @@ export async function run(ctx) {
     return;
   }
 
-  try {
-    await ctx.reply(processed.type === 'sound'
-      ? {
-          sticker: processed.media,
-          mimetype: processed.mimetype,
-          isAnimated: true,
-          width: 512,
-          height: 512,
-        }
-      : { sticker: processed.media });
-  } catch (error) {
-    if (processed.type !== 'sound') throw error;
-    console.error(`[fig] Sound sticker rejected, sending fallback: ${error.message}`);
-    await sendFallback(ctx, await criarFallbackDeAudio(buffer, options));
-  }
+  await ctx.reply({ sticker: processed.media });
 }

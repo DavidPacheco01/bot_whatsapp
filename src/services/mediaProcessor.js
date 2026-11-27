@@ -7,14 +7,10 @@ const MAX_DURATION_SECONDS = 6;
 const PROCESS_TIMEOUT_MS = 25000;
 const MAX_INPUT_PIXELS = 40_000_000;
 const MAX_WEBP_BYTES = 900 * 1024;
-const MAX_SOUND_BYTES = 950 * 1024;
 
 // Filtro de pixels para WebP (estático e animado) — RGBA em vez de yuva420p
 const TRANSPARENT_FILTER =
   'scale=512:512:force_original_aspect_ratio=decrease:flags=lanczos,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000,format=rgba';
-const BLACK_FILTER =
-  'scale=512:512:force_original_aspect_ratio=decrease:flags=lanczos,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=black,format=yuv420p';
-
 // Filtro específico para conteúdo animado (fps=10 para reduzir tamanho)
 const ANIMATED_FILTER =
   'fps=10,scale=512:512:force_original_aspect_ratio=decrease:flags=lanczos,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000,format=rgba';
@@ -67,7 +63,6 @@ function runBinary(command, args, timeoutMs = PROCESS_TIMEOUT_MS) {
     });
   });
 }
-
 function ffmpegArguments(input, output, videoArgs) {
   return [
     '-hide_banner', '-loglevel', 'error', '-y',
@@ -199,23 +194,6 @@ async function encodeAnimated(temp, input, options) {
   throw new Error('Animated sticker exceeds 480 KB after compression');
 }
 
-async function encodeSoundSticker(temp, input) {
-  const output = temp.path('sticker.mp4');
-  for (const bitrate of [120, 80, 50]) {
-    await runBinary('ffmpeg', ffmpegArguments(input, output, [
-      '-t', String(MAX_DURATION_SECONDS), '-vf', BLACK_FILTER, '-r', '15',
-      '-c:v', 'libx264', '-preset', 'veryfast', '-profile:v', 'baseline',
-      '-level:v', '3.1', '-pix_fmt', 'yuv420p',
-      '-b:v', `${bitrate}k`, '-maxrate', `${bitrate}k`, '-bufsize', `${bitrate * 2}k`,
-      '-c:a', 'aac', '-b:a', '32k', '-ar', '44100', '-ac', '1',
-      '-movflags', '+faststart',
-    ]));
-    const media = await temp.read('sticker.mp4');
-    if (media.length <= MAX_SOUND_BYTES) return media;
-  }
-  throw new Error('Sound sticker exceeds 950 KB after compression');
-}
-
 async function extractAudio(temp, input) {
   const output = temp.path('audio.ogg');
   await runBinary('ffmpeg', ffmpegArguments(input, output, [
@@ -244,30 +222,16 @@ export async function processarMidia(buffer, options) {
       return { type: 'animated', media: await encodeAnimated(temp, input, options) };
     }
 
+    const media = await encodeAnimated(temp, input, options);
     try {
       return {
-        type: 'sound',
-        media: await encodeSoundSticker(temp, input),
-        mimetype: 'video/mp4',
-        isAnimated: true,
-      };
-    } catch (error) {
-      console.error(`[media] Sound encoding failed, using fallback: ${error.message}`);
-      return {
         type: 'fallback',
-        media: await encodeAnimated(temp, input, options),
+        media,
         audio: await extractAudio(temp, input),
       };
+    } catch (error) {
+      console.error(`[media] Audio extraction failed; sending animated sticker only: ${error.message}`);
+      return { type: 'animated', media };
     }
-  });
-}
-
-export async function criarFallbackDeAudio(buffer, options) {
-  return withTempDirectory('fallback', async temp => {
-    const input = await writeInput(temp, buffer, options.maxInputBytes);
-    return {
-      media: await encodeAnimated(temp, input, options),
-      audio: await extractAudio(temp, input),
-    };
   });
 }
