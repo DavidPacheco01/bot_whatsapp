@@ -149,7 +149,6 @@ export function startConnection({ config, comandos, fila, onStatusChange }) {
         logger,
         browser: Browsers.ubuntu('Chrome'),
         syncFullHistory: false,
-        shouldSyncHistoryMessage: () => false,
         markOnlineOnConnect: true,
         enableRecentMessageCache: false,
         getMessage: async (key) => messageCache.get(key),
