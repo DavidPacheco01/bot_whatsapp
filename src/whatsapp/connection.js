@@ -14,7 +14,7 @@ import { createAuthState } from '../auth/authState.js';
 import { criarMessageHandler } from '../handlers/messageHandler.js';
 import { clearPairingQr, setPairingQr } from '../state/pairingQr.js';
 
-const logger = pino({ level: 'silent' });
+const logger = pino({ level: process.env.BAILEYS_LOG_LEVEL?.trim() || 'warn' });
 const wait = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
 
 // Cache de curta duração (TTL 60s, máximo 100 entradas) para mensagens enviadas/recebido.

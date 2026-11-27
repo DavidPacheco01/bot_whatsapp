@@ -109,6 +109,7 @@ function createRedisAuth(redisUrl, token, prefix) {
   const credsKey = `${prefix}creds`;
   const keyFor = (type, id) => `${prefix}${type}:${id}`;
   let credsWrite = Promise.resolve();
+  let signalKeyWriteLogged = false;
 
   async function clearSession() {
     let cursor = '0';
@@ -129,7 +130,13 @@ function createRedisAuth(redisUrl, token, prefix) {
         keys: {
           async get(type, ids) {
             if (!ids.length) return {};
-            const values = await client.command(['MGET', ...ids.map(id => keyFor(type, id))]);
+            let values;
+            try {
+              values = await client.command(['MGET', ...ids.map(id => keyFor(type, id))]);
+            } catch (error) {
+              console.error(`[auth] Failed to load ${type} keys from Redis: ${error.message}`);
+              throw error;
+            }
             const data = {};
             for (let index = 0; index < ids.length; index += 1) {
               let value = deserialize(values?.[index]);
@@ -149,7 +156,16 @@ function createRedisAuth(redisUrl, token, prefix) {
                   : ['DEL', keyFor(type, id)]);
               }
             }
-            await client.pipeline(commands);
+            try {
+              await client.pipeline(commands);
+              if (commands.length && !signalKeyWriteLogged) {
+                signalKeyWriteLogged = true;
+                console.log(`[auth] Redis key store persisted ${commands.length} Signal key(s)`);
+              }
+            } catch (error) {
+              console.error(`[auth] Failed to persist ${commands.length} Signal key(s): ${error.message}`);
+              throw error;
+            }
           },
           clear: clearSession,
         },
