@@ -76,8 +76,8 @@ function ffmpegArguments(input, output, videoArgs) {
 
 async function probeMedia(input) {
   const output = await runBinary('ffprobe', [
-    '-v', 'error', '-count_frames',
-    '-show_entries', 'stream=index,codec_type,codec_name,width,height,nb_read_frames,duration:format=duration,size',
+    '-v', 'error',
+    '-show_entries', 'stream=index,codec_type,codec_name,width,height,nb_frames,duration:format=duration,size',
     '-of', 'json', input,
   ]);
   const probe = JSON.parse(output);
@@ -87,11 +87,25 @@ async function probeMedia(input) {
     throw new Error('Media dimensions exceed the 40 megapixel safety limit');
   }
 
-  const frames = Number(video.nb_read_frames) || 0;
   const duration = Number(probe.format?.duration) || 0;
   const audioStream = probe.streams?.find(stream => stream.codec_type === 'audio');
   const hasAudio = Boolean(audioStream);
   const audioDuration = Number(audioStream?.duration) || duration;
+
+  // Counting frames decodes the entire input. Only do it for short, silent inputs
+  // that might be a still image; normal videos are encoded only up to 10 seconds.
+  let frames = Number(video.nb_frames) || 0;
+  if (!hasAudio && duration <= 0.2 && frames === 0) {
+    const countedOutput = await runBinary('ffprobe', [
+      '-v', 'error', '-count_frames',
+      '-show_entries', 'stream=index,codec_type,nb_read_frames',
+      '-of', 'json', input,
+    ]);
+    const countedProbe = JSON.parse(countedOutput);
+    const countedVideo = countedProbe.streams?.find(stream => stream.codec_type === 'video');
+    frames = Number(countedVideo?.nb_read_frames) || 0;
+  }
+
   const isStatic = !hasAudio && frames <= 1 && duration <= 0.2;
   return { hasAudio, isStatic, duration, audioDuration };
 }
