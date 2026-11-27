@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { taskQueue } from '../services/taskQueue.js';
 import * as parser from '../utils/messageParser.js';
+import { setLastUpsert } from '../state/lastUpsert.js';
 
 const SENT_ID_TTL_MS = 60000;
 const ALBUM_TTL_MS = 30000;
@@ -360,6 +361,27 @@ export function criarMessageHandler({
   }
 
   async function handler(event) {
+    console.log('[upsert:raw]', JSON.stringify({
+      type: event.type,
+      count: event.messages?.length,
+      firstId: event.messages?.[0]?.key?.id,
+      fromMe: event.messages?.[0]?.key?.fromMe,
+      remoteJid: event.messages?.[0]?.key?.remoteJid,
+      alt: event.messages?.[0]?.key?.remoteJidAlt,
+      msgKeys: event.messages?.[0]?.message
+        ? Object.keys(event.messages[0].message)
+        : null,
+    }));
+    setLastUpsert({
+      type: event.type,
+      count: event.messages?.length,
+      fromMe: event.messages?.[0]?.key?.fromMe,
+      remoteJid: event.messages?.[0]?.key?.remoteJid,
+      alt: event.messages?.[0]?.key?.remoteJidAlt,
+      msgKeys: event.messages?.[0]?.message
+        ? Object.keys(event.messages[0].message)
+        : null,
+    });
     if (event.type !== 'notify' && event.type !== 'append') return;
     if (event.type === 'append' && (event.messages?.length || 0) > 2) return;
     for (const message of event.messages || []) {

@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { lastUpsertState } from '../state/lastUpsert.js';
 
 export function startHealthServer({ port, bindAddress = '0.0.0.0', token = '', initialStatus = 'starting' }) {
   let whatsappStatus = initialStatus;
@@ -15,9 +16,19 @@ export function startHealthServer({ port, bindAddress = '0.0.0.0', token = '', i
       response.end(JSON.stringify({ error: 'Unauthorized' }));
       return;
     }
-    if (request.method !== 'GET' || !['/', '/health'].includes(request.url?.split('?')[0])) {
+    const path = request.url?.split('?')[0];
+    if (request.method !== 'GET' || !['/', '/health', '/debug/last-upsert'].includes(path)) {
       response.writeHead(404, { 'content-type': 'application/json; charset=utf-8' });
       response.end(JSON.stringify({ error: 'Not found' }));
+      return;
+    }
+
+    if (path === '/debug/last-upsert') {
+      response.writeHead(200, {
+        'content-type': 'application/json; charset=utf-8',
+        'cache-control': 'no-store',
+      });
+      response.end(JSON.stringify(lastUpsertState));
       return;
     }
 
