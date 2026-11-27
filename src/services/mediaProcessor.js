@@ -206,8 +206,9 @@ async function encodeAnimated(temp, input, options) {
 async function extractAudio(temp, input, duration) {
   const output = temp.path('audio.ogg');
   await runBinary('ffmpeg', ffmpegArguments(input, output, [
-    '-map', '0:a:0', '-vn', '-sn', '-dn', '-t', String(duration),
-    '-c:a', 'libopus', '-b:a', '48k', '-ar', '48000', '-ac', '1',
+    '-map', '0:a:0', '-vn', '-sn', '-dn', '-t', duration.toFixed(3),
+    '-c:a', 'libopus', '-application', 'audio', '-b:a', '64k',
+    '-ar', '48000', '-ac', '1', '-map_metadata', '-1', '-f', 'ogg',
   ]));
   return temp.read('audio.ogg');
 }
