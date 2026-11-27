@@ -85,7 +85,9 @@ function createTcpClient(url) {
     command: args => client.call(...args),
     pipeline: async commands => {
       if (!commands.length) return [];
-      const results = await client.pipeline(commands).exec();
+      // ioredis Pipeline.addBatch dispatches through lowercase client methods.
+      const normalized = commands.map(([name, ...args]) => [String(name).toLowerCase(), ...args]);
+      const results = await client.pipeline(normalized).exec();
       return results.map(([error, result]) => {
         if (error) throw error;
         return result;
