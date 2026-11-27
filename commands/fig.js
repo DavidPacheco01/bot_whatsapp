@@ -15,14 +15,8 @@ function mediaLimit(media) {
   return media?.imageMessage ? config.maxImageBytes : config.maxVideoBytes;
 }
 
-async function sendFallback(ctx, fallback) {
-  await ctx.reply({ sticker: fallback.media });
+async function pauseIfNeeded() {
   if (config.taskDelayMs) await wait(config.taskDelayMs);
-  await ctx.reply({
-    audio: fallback.audio,
-    mimetype: 'audio/ogg; codecs=opus',
-    ptt: false,
-  });
 }
 
 export async function run(ctx) {
@@ -59,12 +53,18 @@ export async function run(ctx) {
     authorName: config.authorName,
     maxInputBytes: limit,
   };
-  const processed = await processarMidia(buffer, options);
+  const withSound = ctx.comando === 'figsom';
+  const processed = await processarMidia(buffer, { ...options, withSound });
 
-  if (processed.type === 'fallback') {
-    await sendFallback(ctx, processed);
+  if (processed.type === 'no_audio') {
+    await ctx.reply({ text: 'Esse vídeo não tem áudio. Use !fig para criar uma figurinha animada sem som.' });
     return;
   }
 
+  await pauseIfNeeded();
+  if (processed.type === 'sound') {
+    await ctx.replySoundSticker(processed.media, processed.audio, processed.seconds);
+    return;
+  }
   await ctx.reply({ sticker: processed.media });
 }

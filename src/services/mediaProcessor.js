@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import WebP from 'node-webpmux';
 import { withTempDirectory } from '../utils/tempFile.js';
 
-const MAX_DURATION_SECONDS = 6;
+const MAX_DURATION_SECONDS = 5;
 const PROCESS_TIMEOUT_MS = 25000;
 const MAX_INPUT_PIXELS = 40_000_000;
 const MAX_WEBP_BYTES = 900 * 1024;
@@ -90,7 +90,7 @@ async function probeMedia(input) {
   const duration = Number(probe.format?.duration) || 0;
   const hasAudio = Boolean(probe.streams?.some(stream => stream.codec_type === 'audio'));
   const isStatic = !hasAudio && frames <= 1 && duration <= 0.2;
-  return { hasAudio, isStatic };
+  return { hasAudio, isStatic, duration };
 }
 
 // Valida que o buffer é um WebP válido (magic bytes RIFF....WEBP)
@@ -197,7 +197,7 @@ async function encodeAnimated(temp, input, options) {
 async function extractAudio(temp, input) {
   const output = temp.path('audio.ogg');
   await runBinary('ffmpeg', ffmpegArguments(input, output, [
-    '-vn', '-sn', '-dn', '-t', String(MAX_DURATION_SECONDS),
+    '-vn', '-sn', '-dn', '-t', '5',
     '-c:a', 'libopus', '-b:a', '48k', '-ar', '48000', '-ac', '1',
   ]));
   return temp.read('audio.ogg');
@@ -219,19 +219,22 @@ export async function processarMidia(buffer, options) {
       return { type: 'static', media: await encodeStatic(temp, input, options) };
     }
     if (!probe.hasAudio) {
+      if (options.withSound && !probe.isStatic) return { type: 'no_audio' };
       return { type: 'animated', media: await encodeAnimated(temp, input, options) };
     }
 
     const media = await encodeAnimated(temp, input, options);
+    if (!options.withSound) return { type: 'animated', media };
     try {
       return {
-        type: 'fallback',
+        type: 'sound',
         media,
         audio: await extractAudio(temp, input),
+        seconds: Math.min(MAX_DURATION_SECONDS, probe.duration || MAX_DURATION_SECONDS),
       };
     } catch (error) {
-      console.error(`[media] Audio extraction failed; sending animated sticker only: ${error.message}`);
-      return { type: 'animated', media };
+      console.error(`[media] Audio extraction failed for sound sticker: ${error.message}`);
+      throw error;
     }
   });
 }

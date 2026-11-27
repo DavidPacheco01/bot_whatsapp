@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { taskQueue } from '../services/taskQueue.js';
 import * as parser from '../utils/messageParser.js';
 import { setLastUpsert } from '../state/lastUpsert.js';
+import { createSoundStickerMessage } from '../whatsapp/soundSticker.js';
 
 const SENT_ID_TTL_MS = 60000;
 const ALBUM_TTL_MS = 30000;
@@ -136,6 +137,17 @@ export function criarMessageHandler({
     });
   }
 
+  async function sendSoundSticker(remoteJid, sticker, audio, seconds, quoted) {
+    const outgoing = await createSoundStickerMessage(sock, remoteJid, sticker, audio, seconds, quoted);
+    sentMessageIds.add(outgoing.key.id);
+    if (messageCache) messageCache.set({ remoteJid, id: outgoing.key.id }, outgoing.message);
+    pendingStickerAcks.add(outgoing.key.id);
+    setTimeout(() => pendingStickerAcks.delete(outgoing.key.id), 10 * 60 * 1000).unref();
+    await sock.relayMessage(remoteJid, outgoing.message, { messageId: outgoing.key.id });
+    console.log(`[sticker] sound sticker relay accepted remoteJid=${remoteJid} id=${outgoing.key.id}`);
+    return outgoing;
+  }
+
   function targetFor(message, quoted = null, content = null) {
     const msgContent = content !== null && content !== undefined ? content : message.message;
     return quoted
@@ -173,6 +185,13 @@ export function criarMessageHandler({
       metadata,
       downloadMedia: maxBytes => downloadBounded(target, maxBytes),
       reply: (content, options = {}) => send(message.key.remoteJid, content, message, options),
+      replySoundSticker: (sticker, audio, seconds) => sendSoundSticker(
+        message.key.remoteJid,
+        sticker,
+        audio,
+        seconds,
+        message,
+      ),
     };
   }
 
