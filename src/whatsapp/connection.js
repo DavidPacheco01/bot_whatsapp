@@ -7,8 +7,12 @@ import {
 } from '@whiskeysockets/baileys';
 import pino from 'pino';
 import { createInterface } from 'node:readline/promises';
+import { mkdir } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import QRCode from 'qrcode';
 import { createAuthState } from '../auth/authState.js';
 import { criarMessageHandler } from '../handlers/messageHandler.js';
+import { clearPairingQr, setPairingQr } from '../state/pairingQr.js';
 
 const logger = pino({ level: 'silent' });
 const wait = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
@@ -161,7 +165,19 @@ export function startConnection({ config, comandos, fila, onStatusChange }) {
       sock.ev.on('messages.upsert', activeHandler);
       sock.ev.on('connection.update', update => {
         void (async () => {
+          if (update.qr && config.whatsappPairingMode === 'qr') {
+            setPairingQr(update.qr);
+            const qrPath = resolve('auth_info', 'pairing-qr.png');
+            await mkdir(resolve('auth_info'), { recursive: true });
+            await QRCode.toFile(qrPath, update.qr, {
+              errorCorrectionLevel: 'M',
+              margin: 2,
+              width: 512,
+            });
+            console.log('[pairing] QR refreshed at', qrPath);
+          }
           if (update.connection === 'open') {
+            clearPairingQr();
             attempts = 0;
             botJids.splice(0, botJids.length, ...[sock.user?.id, sock.user?.lid].filter(Boolean));
             onStatusChange('connected');
@@ -170,6 +186,7 @@ export function startConnection({ config, comandos, fila, onStatusChange }) {
           }
           if (update.connection !== 'close') return;
 
+          clearPairingQr();
           onStatusChange('disconnected');
           const status = disconnectStatus(update);
           console.log(`[connection] Connection closed (status ${status || 'unknown'})`);
@@ -188,7 +205,9 @@ export function startConnection({ config, comandos, fila, onStatusChange }) {
         });
       });
 
-      if (!auth.hasSession) {
+      if (!auth.hasSession && config.whatsappPairingMode === 'qr') {
+        console.log('[pairing] Waiting for WhatsApp QR');
+      } else if (!auth.hasSession) {
         void pairSocket(sock, config).catch(error => {
           console.error(`[pairing] ${error.message}`);
         });

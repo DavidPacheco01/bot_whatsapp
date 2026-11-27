@@ -35,7 +35,12 @@ process.on('unhandledRejection', reason => {
 });
 
 try {
-  health = await startHealthServer({ port: config.port, bindAddress: config.healthBindAddress, token: config.healthToken });
+  health = await startHealthServer({
+    port: config.port,
+    bindAddress: config.healthBindAddress,
+    token: config.healthToken,
+    pairingQrToken: config.pairingQrToken,
+  });
   const comandos = await carregarComandos('./commands');
   const fila = new TaskQueue({ delayMs: config.taskDelayMs, maxBatchSize: config.maxBatchSize });
   connection = startConnection({

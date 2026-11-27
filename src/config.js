@@ -42,6 +42,8 @@ function listEnv(name, fallback = []) {
 
 export const config = Object.freeze({
   phoneNumber: (process.env.PHONE_NUMBER || '').replace(/\D/g, ''),
+  whatsappPairingMode: process.env.WHATSAPP_PAIRING_MODE?.trim().toLowerCase() || 'code',
+  pairingQrToken: process.env.PAIRING_QR_TOKEN?.trim() || '',
   redisUrl: process.env.REDIS_URL?.trim() || '',
   redisToken: process.env.REDIS_TOKEN?.trim() || process.env.UPSTASH_REDIS_REST_TOKEN?.trim() || '',
   redisPrefix: process.env.REDIS_PREFIX?.trim() || 'bot-zap:auth:',
