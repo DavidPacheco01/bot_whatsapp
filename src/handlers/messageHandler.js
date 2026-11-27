@@ -284,7 +284,7 @@ export function criarMessageHandler({
     const remoteJid = message.key.remoteJid || '';
     const remoteJidAlt = message.key.remoteJidAlt || '';
     const participantAlt = message.key.participantAlt || '';
-    const jidUser = normalizeJid(remoteJid || remoteJidAlt || participantAlt);
+    const jidUser = normalizeJid(remoteJid.endsWith('@lid') && remoteJidAlt ? remoteJidAlt : remoteJid);
 
     // Log limpo (sem conteúdo sensível) para mensagens com prefixo !
     const textoLimpo = parser.normalizarTexto(parser.obterTexto(content));
