@@ -1,4 +1,5 @@
 import Redis from 'ioredis';
+import { randomUUID } from 'node:crypto';
 import {
   BufferJSON,
   initAuthCreds,
@@ -109,6 +110,10 @@ function createRedisAuth(redisUrl, token, prefix) {
     ? createRestClient(redisUrl, token)
     : createTcpClient(redisUrl);
   const credsKey = `${prefix}creds`;
+  const connectionLockKey = `${prefix}connection:lease`;
+  const connectionLockTtlMs = 45000;
+  const renewConnectionLockScript = "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('PEXPIRE', KEYS[1], ARGV[2]) else return 0 end";
+  const releaseConnectionLockScript = "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end";
   const keyFor = (type, id) => `${prefix}${type}:${id}`;
   let credsWrite = Promise.resolve();
   let signalKeyWriteLogged = false;
@@ -125,6 +130,55 @@ function createRedisAuth(redisUrl, token, prefix) {
 
   return {
     close: client.close,
+    async acquireConnectionLease(onLost = () => {}) {
+      const token = randomUUID();
+      const acquired = await client.command([
+        'SET', connectionLockKey, token, 'NX', 'PX', String(connectionLockTtlMs),
+      ]);
+      if (acquired !== 'OK') return null;
+
+      let stopped = false;
+      let renewing = false;
+      let lastRenewedAt = Date.now();
+      const timer = setInterval(async () => {
+        if (stopped || renewing) return;
+        renewing = true;
+        try {
+          const renewed = Number(await client.command([
+            'EVAL', renewConnectionLockScript, '1', connectionLockKey, token, String(connectionLockTtlMs),
+          ]));
+          if (renewed !== 1) {
+            stopped = true;
+            clearInterval(timer);
+            console.error('[connection] WhatsApp lease was lost');
+            onLost();
+          } else {
+            lastRenewedAt = Date.now();
+          }
+        } catch (error) {
+          console.error(`[connection] WhatsApp lease renewal failed: ${error.message}`);
+          if (Date.now() - lastRenewedAt >= connectionLockTtlMs / 2) {
+            stopped = true;
+            clearInterval(timer);
+            onLost();
+          }
+        } finally {
+          renewing = false;
+        }
+      }, 15000);
+      timer.unref();
+
+      return {
+        async release() {
+          if (stopped) return;
+          stopped = true;
+          clearInterval(timer);
+          await client.command([
+            'EVAL', releaseConnectionLockScript, '1', connectionLockKey, token,
+          ]);
+        },
+      };
+    },
     async load() {
       const creds = deserialize(await client.command(['GET', credsKey])) || initAuthCreds();
       const state = {
@@ -176,6 +230,7 @@ function createRedisAuth(redisUrl, token, prefix) {
       return {
         state,
         backend: 'redis',
+        acquireConnectionLease: redis.acquireConnectionLease,
         // QR pairing can persist a linked-device identity without setting the
         // phone-registration flag used by pairing-code sessions.
         hasSession: Boolean(creds.registered || creds.me?.id),

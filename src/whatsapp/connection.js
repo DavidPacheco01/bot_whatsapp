@@ -94,6 +94,7 @@ export function startConnection({ config, comandos, fila, onStatusChange }) {
   let reconnectTimer = null;
   let activeSocket = null;
   let activeAuth = null;
+  let activeLease = null;
   let activeHandler = null;
   const botJids = [];
 
@@ -112,10 +113,15 @@ export function startConnection({ config, comandos, fila, onStatusChange }) {
   async function closeCurrent() {
     const handler = activeHandler;
     const auth = activeAuth;
+    const lease = activeLease;
     activeHandler = null;
     activeAuth = null;
+    activeLease = null;
     activeSocket = null;
     handler?.close();
+    if (lease) await lease.release().catch(error => {
+      console.error(`[connection] Failed to release WhatsApp lease: ${error.message}`);
+    });
     if (auth) await auth.close().catch(error => {
       console.error(`[auth] Failed to close backend: ${error.message}`);
     });
@@ -140,6 +146,25 @@ export function startConnection({ config, comandos, fila, onStatusChange }) {
       }
       activeAuth = auth;
       console.log(`[connection] Using ${auth.backend} session storage`);
+      if (auth.acquireConnectionLease) {
+        let lease = null;
+        while (!stopping && !lease) {
+          lease = await auth.acquireConnectionLease(() => {
+            void activeSocket?.end();
+          });
+          if (!lease) {
+            console.log('[connection] Another instance owns the WhatsApp session; waiting for its lease');
+            await wait(3000);
+          }
+        }
+        if (stopping) {
+          if (lease) await lease.release();
+          await auth.close();
+          return;
+        }
+        activeLease = lease;
+        console.log('[connection] Exclusive WhatsApp session lease acquired');
+      }
       const messageCache = createMessageCache();
       const sock = makeWASocket({
         ...(version ? { version } : {}),
