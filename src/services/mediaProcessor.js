@@ -4,7 +4,7 @@ import WebP from 'node-webpmux';
 import { withTempDirectory } from '../utils/tempFile.js';
 
 const MAX_DURATION_SECONDS = 10;
-const MAX_SOUND_DURATION_SECONDS = 5;
+const MAX_SOUND_DURATION_SECONDS = 10;
 const PROCESS_TIMEOUT_MS = 25000;
 const MAX_INPUT_PIXELS = 40_000_000;
 const MAX_WEBP_BYTES = 900 * 1024;
