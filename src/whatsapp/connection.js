@@ -17,10 +17,9 @@ import { clearPairingQr, setPairingQr } from '../state/pairingQr.js';
 const logger = pino({ level: process.env.BAILEYS_LOG_LEVEL?.trim() || 'warn' });
 const wait = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
 
-// Cache de curta duração (TTL 60s, máximo 100 entradas) para mensagens enviadas/recebido.
-// Usado por getMessage do Baileys v7 para responder a retry receipts de criptografia.
-const MESSAGE_CACHE_TTL_MS = 60 * 1000;
-const MESSAGE_CACHE_MAX = 100;
+// Cache limitado para retries do Baileys e respostas citadas a mídias recentes.
+const MESSAGE_CACHE_TTL_MS = 30 * 60 * 1000;
+const MESSAGE_CACHE_MAX = 500;
 
 function createMessageCache() {
   const map = new Map();
@@ -37,6 +36,8 @@ function createMessageCache() {
 
   function set(key, message) {
     const id = `${key.remoteJid}:${key.id}`;
+    const previousTimer = timers.get(id);
+    if (previousTimer) clearTimeout(previousTimer);
     if (map.size >= MESSAGE_CACHE_MAX && !map.has(id)) evictOne();
     const timer = setTimeout(() => {
       map.delete(id);
