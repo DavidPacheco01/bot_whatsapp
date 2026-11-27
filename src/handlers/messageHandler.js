@@ -284,7 +284,9 @@ export function criarMessageHandler({
     const remoteJid = message.key.remoteJid || '';
     const remoteJidAlt = message.key.remoteJidAlt || '';
     const participantAlt = message.key.participantAlt || '';
-    const jidUser = normalizeJid(remoteJid.endsWith('@lid') && remoteJidAlt ? remoteJidAlt : remoteJid);
+    // Se for @lid, usar o Alt (número real). Caso contrário, usa o remoteJid.
+    const targetJid = remoteJid.endsWith('@lid') && remoteJidAlt ? remoteJidAlt : remoteJid;
+    const jidUser = normalizeJid(targetJid || participantAlt);
 
     // Log limpo (sem conteúdo sensível) para mensagens com prefixo !
     const textoLimpo = parser.normalizarTexto(parser.obterTexto(content));
@@ -395,9 +397,9 @@ export function criarMessageHandler({
           ? 'protocol'
           : message?.message?.senderKeyDistributionMessage
             ? 'senderKeyDistribution'
-            : null;
+            : 'empty_or_null';
         if (stubType) {
-          console.log(`[upsert] type=${upsertType} fromMe=${message?.key?.fromMe} remoteJid=${message?.key?.remoteJid} alt=${message?.key?.remoteJidAlt || '-'} stubType=${stubType} keys=`);
+          console.log(`[upsert] type=${upsertType} fromMe=${message?.key?.fromMe} remoteJid=${message?.key?.remoteJid} alt=${message?.key?.remoteJidAlt || '-'} stubType=${stubType} keys=${message?.message ? Object.keys(message.message).join(',') : null}`);
         }
         continue;
       }
