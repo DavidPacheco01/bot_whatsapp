@@ -64,9 +64,17 @@ export function extrairContextInfo(message) {
 
 export function obterQuoted(message) {
   const content = unwrapMessage(message);
-  const quoted = content?.extendedTextMessage?.contextInfo?.quotedMessage ||
-    content?.contextInfo?.quotedMessage ||
-    null;
+  const contexts = [
+    content?.extendedTextMessage?.contextInfo,
+    content?.imageMessage?.contextInfo,
+    content?.videoMessage?.contextInfo,
+    content?.documentMessage?.contextInfo,
+    content?.audioMessage?.contextInfo,
+    content?.contextInfo,
+    content?.messageContextInfo?.contextInfo,
+    content?.messageContextInfo,
+  ];
+  const quoted = contexts.map(context => context?.quotedMessage).find(Boolean) || null;
   return unwrapMessage(quoted);
 }
 

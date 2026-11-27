@@ -272,8 +272,14 @@ export function criarMessageHandler({
     if (parser.ehStatusBroadcast(message.key)) return;
     if (parser.mensagemEhAntiga(message)) return;
 
-    // Descarte loop: mensagens enviadas pelo próprio bot (já registradas em sentMessageIds)
-    if (message.key.fromMe && sentMessageIds.has(message.key.id)) return;
+    // Atualiza o cache com a mensagem normalizada pelo Baileys, sem reprocessar
+    // o eco das mensagens enviadas pelo bot.
+    if (message.key.fromMe && sentMessageIds.has(message.key.id)) {
+      if (messageCache && message.key.id && content) {
+        messageCache.set({ remoteJid: message.key.remoteJid, id: message.key.id }, content);
+      }
+      return;
+    }
 
     const remoteJid = message.key.remoteJid || '';
     const remoteJidAlt = message.key.remoteJidAlt || '';
@@ -338,7 +344,15 @@ export function criarMessageHandler({
         return;
       }
 
-      const target = targetFor(message, parser.temMediaValida(quoted) ? quoted : null, content);
+      const cachedQuoted = !parser.temMediaValida(quoted) && contextInfo.stanzaId && messageCache
+        ? messageCache.get({ remoteJid: message.key.remoteJid, id: contextInfo.stanzaId })
+        : null;
+      const quotedMedia = parser.temMediaValida(quoted)
+        ? quoted
+        : parser.temMediaValida(cachedQuoted) ? cachedQuoted : null;
+      const mediaTarget = quotedMedia ? 'quoted' : directMedia ? 'direct' : 'none';
+      console.log(`[command] !${commandInfo.gatilho} mediaTarget=${mediaTarget}`);
+      const target = targetFor(message, quotedMedia, content);
       void fila.enqueue(() => executeCommand(message, commandInfo, target, metadata));
       return;
     }
