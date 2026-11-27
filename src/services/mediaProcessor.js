@@ -4,6 +4,7 @@ import WebP from 'node-webpmux';
 import { withTempDirectory } from '../utils/tempFile.js';
 
 const MAX_DURATION_SECONDS = 10;
+const MAX_SOUND_DURATION_SECONDS = 5;
 const PROCESS_TIMEOUT_MS = 25000;
 const MAX_INPUT_PIXELS = 40_000_000;
 const MAX_WEBP_BYTES = 900 * 1024;
@@ -76,7 +77,7 @@ function ffmpegArguments(input, output, videoArgs) {
 async function probeMedia(input) {
   const output = await runBinary('ffprobe', [
     '-v', 'error', '-count_frames',
-    '-show_entries', 'stream=codec_type,codec_name,width,height,nb_read_frames:format=duration,size',
+    '-show_entries', 'stream=index,codec_type,codec_name,width,height,nb_read_frames,duration:format=duration,size',
     '-of', 'json', input,
   ]);
   const probe = JSON.parse(output);
@@ -88,9 +89,11 @@ async function probeMedia(input) {
 
   const frames = Number(video.nb_read_frames) || 0;
   const duration = Number(probe.format?.duration) || 0;
-  const hasAudio = Boolean(probe.streams?.some(stream => stream.codec_type === 'audio'));
+  const audioStream = probe.streams?.find(stream => stream.codec_type === 'audio');
+  const hasAudio = Boolean(audioStream);
+  const audioDuration = Number(audioStream?.duration) || duration;
   const isStatic = !hasAudio && frames <= 1 && duration <= 0.2;
-  return { hasAudio, isStatic, duration };
+  return { hasAudio, isStatic, duration, audioDuration };
 }
 
 // Valida que o buffer é um WebP válido (magic bytes RIFF....WEBP)
@@ -200,10 +203,10 @@ async function encodeAnimated(temp, input, options) {
   throw new Error('Animated sticker exceeds 480 KB after compression');
 }
 
-async function extractAudio(temp, input) {
+async function extractAudio(temp, input, duration) {
   const output = temp.path('audio.ogg');
   await runBinary('ffmpeg', ffmpegArguments(input, output, [
-    '-vn', '-sn', '-dn', '-t', String(MAX_DURATION_SECONDS),
+    '-map', '0:a:0', '-vn', '-sn', '-dn', '-t', String(duration),
     '-c:a', 'libopus', '-b:a', '48k', '-ar', '48000', '-ac', '1',
   ]));
   return temp.read('audio.ogg');
@@ -231,12 +234,18 @@ export async function processarMidia(buffer, options) {
 
     const media = await encodeAnimated(temp, input, options);
     if (!options.withSound) return { type: 'animated', media };
+    const sourceDuration = probe.duration || probe.audioDuration || MAX_SOUND_DURATION_SECONDS;
+    const soundDuration = Math.min(
+      MAX_SOUND_DURATION_SECONDS,
+      sourceDuration,
+      probe.audioDuration || sourceDuration,
+    );
     try {
       return {
         type: 'sound',
         media,
-        audio: await extractAudio(temp, input),
-        seconds: Math.min(MAX_DURATION_SECONDS, probe.duration || MAX_DURATION_SECONDS),
+        audio: await extractAudio(temp, input, soundDuration),
+        seconds: soundDuration,
       };
     } catch (error) {
       console.error(`[media] Audio extraction failed for sound sticker: ${error.message}`);
