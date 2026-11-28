@@ -1,55 +1,56 @@
 # Contexto — Retomada do bot_whatsapp
 
-## Estado atual (2026-11-27)
+## Estado atual (2026-11-28)
 
 - **Repo:** https://github.com/DavidPacheco01/bot_whatsapp.git
 - **Branch:** main
-- **Último commit local:** `68c0b61 Skip full frame scan for video inputs` (push ainda pendente para `origin/main`)
-- **Working tree:** modificado apenas em `tests/messageHandler.test.js` (+1 linha `ev: { on: () => {} }` no mock do socket, ainda não commitado)
+- **Testes:** `npm test` confirmado em **44/44**, sem falhas ou cancelamentos.
+- **Push:** nenhum push desta etapa foi realizado.
 
-## O que já foi feito (esta sessão)
+Últimos commits (`git log --oneline -3`):
 
-1. Fase 0: verificação de estado do git e coleta de fatos nos arquivos-fonte (`src/config.js`, `src/server/healthServer.js`, `src/whatsapp/connection.js`, `src/auth/authState.js`, `src/services/taskQueue.js`, `src/services/mediaProcessor.js`, `src/utils/tempFile.js`, `src/handlers/messageHandler.js`, `commands/fig.js`, `commands/help.js`, `index.js`, `package.json`, `Dockerfile`).
-2. Fase 1: plano de atualização dos 3 docs (`CLAUDE.md`, `README.md`, `CONTEXTO_PROXIMA_SESSAO.md`).
-3. Fase 2: reescrita de `CLAUDE.md` refletindo a arquitetura real (Redis/Upstash, `taskQueue`, `mediaProcessor`, `healthServer`, `soundSticker`, `authState`, `whatsapp/connection`, `!figsom` como alias de `!fig`, `!help`).
-4. Fase 2: `README.md` — tabela de comandos com `!help` e `!figsom`, corte de vídeo corrigido para 10 s, fluxo WebP + OGG/Opus no lugar do MP4 obsoleto, seção "Deploy no Render" como principal, Hugging Face renomeado para "Alternativa: Hugging Face (legado)".
-5. Fase 2: `CONTEXTO_PROXIMA_SESSAO.md` — snapshot atualizado (esta sessão).
+```text
+3082084 feat: add Mila persona system prompt, cooldown and Groq client (not wired yet)
+e139fa2 fix: resolve fallback handler dynamically and add Groq/persona config vars
+af0dfc2 docs: sync context files with current architecture and commands
+```
 
-## O que falta fazer (ordem)
+## O que já existe e está testado
 
-1. Fase 3: verificação pré-commit (`git status`, `git diff --stat`, validação de markdown, grep de segredos, runtime intocado, `npm test` → 22/22).
-2. Fase 4: commitar `tests/messageHandler.test.js` (prefixo `test:`) e os 3 docs (prefixo `docs:`).
-3. Fase 5: gate de push — todas as 7 condições verdadeiras.
-4. Fase 6: `git push origin main` (único push). Render faz deploy automático. Smoke test pós-deploy é feito pelo humano (`/health`, `!help`, `!fig`, `!figsom`).
+- **Fallback dinâmico:** `setFallbackMessageHandler` mantém um registro mutável de módulo, consultado a cada mensagem elegível e preservado nas reconexões do Baileys. Um parâmetro explícito de `onFallbackMessage` ainda tem precedência. Cobertura: **3 testes** em `tests/fallbackRegistry.test.js`.
+- **Configuração:** `src/config.js` contém as seis novas variáveis `GROQ_API_KEY`, `GROQ_MODEL`, `GROQ_FALLBACK_MODEL`, `PERSONA_HISTORY_MAX_MESSAGES`, `PERSONA_HISTORY_TTL_SECONDS` e `PERSONA_RATE_LIMIT_MS`.
+- **Persona desconectada:** `src/persona.js` contém o system prompt completo da Mila e a função pura `podeResponder` para cooldown por remetente com `Map` injetado. Cobertura: **5 testes** em `tests/persona.test.js`.
+- **Cliente Groq desconectado:** `src/services/llm.js` contém funções puras de normalização/truncamento/payload e `createGroqClient`, com timeout, fallback imediato após 429 e circuit breaker após dois 429 em até 60 segundos. Cobertura: **14 testes** em `tests/llm.test.js`, todos com `fetchImpl` fake e sem rede real.
 
-## Arquivos-chave
+## O que existe, mas ainda NÃO tem teste
 
-- `index.js` — bootstrap: `startHealthServer` → `carregarComandos` → `new TaskQueue` → `startConnection`.
-- `src/config.js` — env, defaults (`PORT=7860`, `TASK_DELAY_MS=1200`, `MAX_BATCH_SIZE=15`, `MAX_IMAGE_MB=10`, `MAX_VIDEO_MB=15`), sem `AUTHORIZED_NUMBERS`.
-- `src/whatsapp/connection.js` — `startConnection`, `makeWASocket`, pareamento por código/QR, reconexão exponencial.
-- `src/auth/authState.js` — `createAuthState`; Redis/Upstash ou `./auth_info` fallback local.
-- `src/server/healthServer.js` — rotas `/`, `/health`, `/debug/last-upsert`, `/pairing-qr`, `/debug/pairing-qr.png`.
-- `src/handlers/messageHandler.js` — `carregarComandos`, `criarMessageHandler`, `unwrapMessage`, hook `onFallbackMessage`.
-- `src/services/mediaProcessor.js` — `processarMidia`, FFmpeg/FFprobe, timeout 25 s.
-- `src/services/taskQueue.js` — `TaskQueue`, fila sequencial, lote de até 15.
-- `src/utils/messageParser.js` — funções puras (`obterTexto`, `extrairComando`, `extrairAlbumId`, etc.).
-- `src/utils/tempFile.js` — `withTempDirectory`.
-- `src/whatsapp/soundSticker.js` — `createSoundStickerMessage` (WebP animado + OGG/Opus).
-- `commands/fig.js` — `nome='fig'`, `aliases=['figurinha','s','sticker','figsom']`, `run(ctx)`.
-- `commands/help.js` — `nome='help'`, `run(ctx)`.
-- `tests/messageHandler.test.js`, `tests/messageParser.test.js`, `tests/taskQueue.test.js`.
+- `src/services/memory.js` (**249 linhas**) tem sintaxe validada com `node --check`, mas ainda não possui teste próprio e **não foi commitado**.
+- A fábrica cria no máximo um client TCP/REST por instância, mantém fallback local LRU e aplica TTL nas escritas remotas.
+- As escritas remotas são serializadas por chat com um `Map` de Promises (`pendingWrites`), incluindo controle de revisão local para impedir que uma resposta antiga sobrescreva estado mais recente.
+- `tests/memory.test.js` **ainda não existe**.
 
-## Problemas conhecidos / notas
+## O que falta, em ordem
 
-- Sessão Redis/Upstash pode estar corrompida (`Bad MAC`) se o bot reiniciou com sessão antiga. Se der erro de descriptografia, re-parear via `PHONE_NUMBER` no Render.
-- Não enviar `!fig` do WhatsApp do próprio bot para ele mesmo (fromMe:true) — Baileys entrega como stub vazio.
-- O número real do usuário chega em `remoteJidAlt` quando `remoteJid` termina em `@lid`. O código já trata isso.
-- Sessão em Upstash — re-pareamento pode ser necessário se a sessão corromper durante restart.
+1. Criar `tests/memory.test.js`, sem rede real, cobrindo Map/LRU, Redis REST/TCP fake, falhas de leitura/escrita/remoção, isolamento por chat e TTL.
+2. Rodar toda a suíte e só então commitar `src/services/memory.js` com seu teste.
+3. Integrar `llm.js`, `persona.js` e `memory.js` em uma função `onFallbackMessage` real dentro de `persona.js` ou em um novo arquivo.
+4. Registrar essa função via `setFallbackMessageHandler`, substituindo o placeholder `setFallbackMessageHandler(async () => {})` em `index.js`, e concluir a configuração necessária, incluindo o prefixo Redis independente da persona.
+5. Rodar tudo novamente, revisar o fluxo e os segredos, decidir o commit final e somente depois considerar push.
 
-## Comandos úteis
+## Produção
 
-- `cd "/home/davidpacheco/Área de trabalho/bot_whatsapp"`
-- `npm test` — roda os testes (esperado 22/22)
-- `git status --short` — verifica estado do working tree
-- `git log --oneline -3` — últimos commits
-- `git push origin main` — publica alterações (Render faz deploy automático)
+**NADA do que foi implementado para a Mila está ativo em produção.** Os módulos de persona, LLM e memória não são importados pelo fluxo real do bot. `index.js` ainda registra apenas um fallback no-op antes de `startConnection`. O bot se comporta hoje exatamente como antes desta sessão: responde aos comandos existentes e não conversa via LLM.
+
+## Estado do working tree após esta atualização
+
+- `CONTEXTO_PROXIMA_SESSAO.md`: modificado, propositalmente ainda não commitado.
+- `src/services/memory.js`: não rastreado e não commitado.
+- `tests/memory.test.js`: ausente; deve ser criado na próxima etapa.
+
+## Restrições que continuam valendo
+
+- Não editar `commands/`, `src/whatsapp/`, `src/auth/`, `Dockerfile`, `package.json`, `package-lock.json` nem os três testes originais.
+- Nenhuma dependência nova.
+- Confirmar `npm test` antes de qualquer commit.
+- Commits em inglês com prefixo convencional e sem `Co-Authored-By` de IA.
+- Não considerar push antes de concluir a integração, revisar e validar tudo.
