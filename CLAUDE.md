@@ -2,8 +2,9 @@
 
 Projeto base para criação de bots de WhatsApp em Node.js (ES Modules), usando
 [@whiskeysockets/baileys](https://github.com/WhiskeySockets/Baileys),
-[wa-sticker-formatter](https://github.com/AlenVelocity/wa-sticker-formatter) e
-[pino](https://github.com/pinojs/pino).
+[node-webpmux](https://github.com/waxxaxe/node-webpmux) e
+[pino](https://github.com/pinojs/pino), com processamento externo via
+FFmpeg/FFprobe.
 
 Arquitetura modular: cada comando vive em um arquivo isolado dentro de
 `./commands/`, e a lógica está separada em `src/`. Estrutura preparada para
@@ -15,24 +16,38 @@ crescer com novos comandos aos poucos.
 
 ```
 bot-zap/
-├── index.js                 # Ponto de entrada. Carrega comandos e inicia a conexão.
+├── index.js                 # Ponto de entrada. Inicia health server, comandos, fila e conexão.
 ├── package.json             # Dependências e scripts (start, test)
 ├── .gitignore               # Bloqueia auth_info/ e node_modules/
 ├── CLAUDE.md                # Este arquivo (contexto para IA)
 ├── README.md                # Documentação para usuários
 ├── commands/                # Módulos de comandos (!nome_arquivo)
-│   └── fig.js               # Comando !fig / !figurinha / !s / !sticker
+│   ├── fig.js               # Comando !fig / !figurinha / !s / !sticker (alias: !figsom)
+│   └── help.js              # Comando !help — lista de comandos
 ├── src/
-│   ├── connection.js        # Socket Baileys, pareamento, reconexão
-│   ├── utils/
-│   │   └── messageParser.js # Funções puras: texto, menções, mídia, álbum, etc.
+│   ├── auth/
+│   │   └── authState.js     # Sessão WhatsApp: Redis/Upstash ou ./auth_info (fallback local)
+│   ├── config.js            # Variáveis de ambiente, defaults e limites
+│   ├── handlers/
+│   │   └── messageHandler.js# carregarComandos, criarMessageHandler, unwrapMessage
+│   ├── server/
+│   │   └── healthServer.js  # Servidor HTTP: /, /health, /debug/last-upsert, /pairing-qr
 │   ├── services/
-│   │   ├── stickerService.js # Conversão de buffer para WebP (figurinha)
-│   │   └── albumQueue.js   # Cache de álbuns com TTL + fila sequencial (delay 1,2s)
-│   └── handlers/
-│       └── messageHandler.js # Orquestração de messages.upsert, anti-loop, ctx
+│   │   ├── mediaProcessor.js# FFmpeg/FFprobe: conversão para WebP (estático/animado/som)
+│   │   └── taskQueue.js     # Fila sequencial global com atraso entre tarefas
+│   ├── state/
+│   │   ├── lastUpsert.js    # Último evento messages.upsert em memória
+│   │   └── pairingQr.js     # Estado do QR de pareamento
+│   ├── utils/
+│   │   ├── messageParser.js # Funções puras: texto, menções, mídia, álbum, contexto
+│   │   └── tempFile.js      # Diretórios temporários exclusivos com remoção em finally
+│   └── whatsapp/
+│       ├── connection.js    # makeWASocket, pareamento, reconexão, startConnection
+│       └── soundSticker.js  # Figurinha com som (WebP animado + áudio OGG/Opus)
 └── tests/
-    └── messageParser.test.js # Testes unitários (node:test)
+    ├── messageHandler.test.js
+    ├── messageParser.test.js
+    └── taskQueue.test.js    # Testes unitários (node:test)
 ```
 
 ---
@@ -41,7 +56,7 @@ bot-zap/
 
 ### Pré-requisitos
 - Node.js >= 20
-- [FFmpeg](https://ffmpeg.org/) instalado no sistema (necessário para GIFs/vídeos virarem figurinhas animadas)
+- [FFmpeg](https://ffmpeg.org/) e `ffprobe` instalados no sistema (necessário para conversão de imagem/GIF/vídeo em figurinha WebP)
 
 ### Instalação
 ```bash
@@ -50,18 +65,18 @@ cd bot-zap
 npm install
 ```
 
-### Execução
+### Execução local
 ```bash
 npm start
 # ou
 node index.js
 ```
 
-### Primeiro uso (pareamento)
-1. Informe o número de telefone no formato `DDI + DDD + número` (ex: `5541999999999`).
-2. Um código de 8 dígitos será exibido no terminal.
+### Primeira execução e pareamento
+1. Configure `PHONE_NUMBER` (DDI + DDD + número, apenas dígitos) no `.env` ou ambiente.
+2. Inicie o bot. Se não houver sessão, um código de 8 dígitos será exibido nos logs.
 3. No WhatsApp do celular: **Aparelhos conectados > Conectar um aparelho > Conectar com número de telefone** > digite o código.
-4. A sessão será salva em `./auth_info/` (não commitar esta pasta).
+4. A sessão será persistida no backend configurado (Redis/Upstash por padrão; `./auth_info/` em disco quando `REDIS_URL` não estiver definido). Não commitar `auth_info/`.
 
 ---
 
@@ -69,82 +84,78 @@ node index.js
 
 | Comando | Aliases | Descrição |
 |---------|---------|-----------|
-| `!fig` | `!figurinha`, `!s`, `!sticker` | Converte imagem, GIF ou vídeo curto (até 10s) em figurinha WebP |
+| `!fig` | `!figurinha`, `!s`, `!sticker`, `!figsom` | Converte imagem/GIF/vídeo em figurinha WebP; `!figsom` gera figurinha com som |
 
 O comando aceita:
-- Mídia enviada junto com a legenda `!fig`.
-- Resposta (`quoted`) a uma imagem, GIF ou vídeo já enviado com `!fig`.
+- Mídia enviada junto com a legenda `!fig` (ou `!figsom`).
+- Resposta (`quoted`) a uma imagem, GIF ou vídeo já enviado com o comando.
 - Funciona em conversas privadas, grupos e subgrupos de comunidades.
 - Suporta menção ao bot antes do comando: `@numero !fig`.
 - Suporta álbuns (várias mídias enviadas de uma vez).
+- Limites de envio: imagens até 10 MB, vídeos até 15 MB, duração de até 10 segundos.
+
+O `!help` envia a lista de comandos ao chat.
 
 ---
 
 ## Arquitetura (resumo técnico)
 
 ### `index.js`
-Ponto de entrada enxuto. Apenas:
-1. Carrega comandos dinamicamente de `./commands/`.
-2. Verifica se há sessão salva em `./auth_info`.
-3. Obtém a versão mais recente do Baileys.
-4. Cria o socket via `src/connection.js`.
-5. Cria o handler de mensagens via `src/handlers/messageHandler.js`.
-6. Inicia o fluxo de pareamento se não houver sessão.
+Ponto de entrada. Apenas:
+1. Inicia o servidor de saúde via `startHealthServer`.
+2. Carrega comandos dinamicamente de `./commands/` via `carregarComandos`.
+3. Instancia a fila global `TaskQueue`.
+4. Inicia a conexão WhatsApp via `startConnection`.
+5. Trata `SIGINT`/`SIGTERM` com desligamento ordenado.
 
-### `src/connection.js`
-- `criarSocket(authDir, { versao, callbacks })` — instancia `makeWASocket` com:
-  - `version` (obtida via `obterVersaoBaileys()`)
-  - `auth` com `makeCacheableSignalKeyStore`
-  - `syncFullHistory: false`
-  - `markOnlineOnConnect: true`
-  - `browser: Browsers.ubuntu('Chrome')`
-  - `getMessage: async () => undefined` (retorna `undefined`, não objeto vazio)
-  - Logger Pino em nível `error`
-- `parearComCodigo(sock, ask)` — fluxo de pareamento por código de 8 dígitos via `readline`.
-- `criarHandlerConexao(...)` — gere `connection.update`, reconexão automática (5s) e guarda contra loop infinito quando `DisconnectReason.loggedOut`.
+### `src/config.js`
+Exporta `config` (objeto congelado) com: `phoneNumber`, `whatsappPairingMode` (padrão `'code'`), `pairingQrToken`, `redisUrl`, `redisToken` (aceita também `UPSTASH_REDIS_REST_TOKEN`), `redisPrefix` (padrão `'bot-zap:auth:'`), `packName` (padrão `'COMUNIDADE DEV'`), `authorName` (padrão `'Bot'`), `port` (padrão `7860`), `healthBindAddress`, `healthToken`, `taskDelayMs` (padrão `1200`), `maxBatchSize` (padrão `15`, teto 15), `maxImageBytes` (padrão 10 MB) e `maxVideoBytes` (padrão 15 MB).
 
-### `src/utils/messageParser.js`
-Funções puras (fáceis de testar):
-- `obterTexto(mensagem)` — extrai `conversation`, `extendedTextMessage.text`, legendas de imagem/vídeo/documento.
-- `normalizarTexto(texto)` — remove menções iniciais `@numero `.
-- `obterMediaDireta(mensagem)` — retorna a mensagem se for imagem/vídeo/GIF.
-- `obterQuoted(mensagem)` — retorna `quotedMessage`.
-- `temMediaValida(mensagem)` — booleano.
-- `extrairAlbumId(mensagem)` — lê `messageContextInfo.messageAssociation.parentMessageKey.id`.
-- `montarQuotedKey(mensagem, chave)` — monta `{ remoteJid, id, participant }` para grupos.
-- `mensagemEhAntiga(mensagem)` — filtra mensagens > 300s.
-- `ehMensagemSistema`, `ehMensagemStub`, `ehStatusBroadcast`, `ehMensagemPropria` — filtros.
-- `extrairComando(textoLimpo)` — extrai gatilho e args.
+### `src/auth/authState.js`
+Exporta `createAuthState(config)`. Sem `config.redisUrl`, usa `useMultiFileAuthState('./auth_info')` (backend `file`). Com `REDIS_URL`, usa Redis TCP (`ioredis`) ou Upstash REST (`fetch`), com leasing exclusivo de conexão (`acquireConnectionLease`, TTL 45s) para evitar duas instâncias com a mesma sessão.
 
-### `src/services/stickerService.js`
-- `criarFigurinha(buffer, opcoes)` — converte buffer para WebP 512x512.
-  - Padrões: `type: StickerTypes.FULL`, `quality: 80`, `pack: 'COMUNIDADE DEV'`, `author: '@davhdpacheco'`.
-- `enviarFigurinha(sock, remetente, webp, mensagem)` — envia com `quoted`.
+### `src/whatsapp/connection.js`
+Exporta `startConnection({ config, comandos, fila, onStatusChange })`. Instancia `makeWASocket` com `version` do Baileys mais recente, auth do `createAuthState`, `browser: Browsers.ubuntu('Chrome')`, `syncFullHistory: false`, `markOnlineOnConnect: true`, `getMessage` lendo do cache de mensagens. Pareamento por código de 8 dígitos via `sock.requestPairingCode(phone)` (modo `code`) ou QR (`modo qr`, com `/pairing-qr` e `/debug/pairing-qr.png` no health server). Reconexão automática com backoff exponencial (até 30s) e limpeza de sessão quando `DisconnectReason.loggedOut`.
 
-### `src/services/albumQueue.js`
-- `albumCache` (`Map`) — armazena mídias de álbuns por `albumId` (TTL 30s).
-- `albunsAtivos` (`Set`) — IDs de álbuns onde o comando já foi disparado.
-- `adicionarMensagemAlbum(albumId, mensagem)`, `marcarAlbumAtivo(albumId, comando)`, `albumEstaAtivo(albumId)`.
-- `processarAlbumCompleto({ albumId, sock, processarMidia })` — processa mídias sequencialmente (máx 15 por lote), com `aguardarDelayEntreEnvios()` de 1,2s entre envios (sem `Promise.all`).
+### `src/server/healthServer.js`
+Exporta `startHealthServer({ port, bindAddress, token, pairingQrToken, initialStatus })`. Rotas:
+- `GET /` e `GET /health` → `{"status":"ok","uptime":N,"whatsapp":"connected|connecting|disconnected|starting"}` (HTTP 200 independente do WhatsApp).
+- `GET /debug/last-upsert` → último evento `messages.upsert` em JSON (`lastUpsertState`).
+- `GET /pairing-qr` → página HTML com QR atualizado a cada 4s.
+- `GET /debug/pairing-qr.png` → imagem PNG do QR (exige `Authorization: Bearer <pairingQrToken>`).
 
 ### `src/handlers/messageHandler.js`
-- `carregarComandos(commandsDir)` — importa dinamicamente módulos de `./commands/` via `pathToFileURL`.
-- `criarMessageHandler({ sock, comandos, ... })` — retorna handler para `messages.upsert`.
-  - Filtra: mensagens de sistema, stubs, `status@broadcast`, mensagens antigas, loop (cache de IDs enviados pelo bot).
-  - Normaliza texto (remove `@numero`).
-  - Detecta álbum via `parentMessageKey.id`.
-  - Monta `ctx` padronizado para comandos: `{ sock, remetente, mensagem, chave, args, texto, media, downloadMedia, reply }`.
-  - `downloadMedia` sempre passa envelope `{ key, message }` ao `downloadMediaMessage`.
-  - `reply` registra ID da mensagem enviada para anti-loop.
+Exporta `unwrapMessage`, `carregarComandos(commandsDir)` e `criarMessageHandler({ sock, comandos, fila, onFallbackMessage, maxLote, botJids, messageCache })`.
+- Filtra: mensagens de sistema, stubs, `status@broadcast`, mensagens antigas (> 300s) e loop (cache de IDs enviados pelo bot).
+- `unwrapMessage` desembrulha `deviceSentMessage`, `ephemeralMessage`, `viewOnceMessage`, `viewOnceMessageV2`, `viewOnceMessageV2Extension`, `documentWithCaptionMessage`, `editedMessage`.
+- Detecta álbuns via `messageContextInfo.messageAssociation.parentMessageKey.id`.
+- Rate limit apenas para comandos `!` (30 por minuto por remetente).
+- `criarMessageHandler` monta `ctx` padronizado: `{ sock, remetente, mensagem, chave, args, texto, comando, media, metadata, downloadMedia, reply, replySoundSticker }`.
+- `downloadMedia` passa envelope `{ key, message }` ao `downloadMediaMessage` e limita bytes.
+- `reply` registra ID da mensagem enviada para anti-loop; `replySoundSticker` envia figurinha com som via `createSoundStickerMessage`.
+- Hook `onFallbackMessage(ctx)` (padrão no-op) para mensagens sem comando que mencionam ou respondem ao bot.
+
+### `src/services/mediaProcessor.js`
+Exporta `processarMidia(buffer, options)`. Usa binários externos `ffprobe` e `ffmpeg` (timeout 25s por execução), filtro 512x512 com `libwebp`, compressão progressiva de qualidade, limite de 40 megapixels de entrada, 10s de duração máxima para animação e áudio. Retorna `{ type: 'static'|'animated'|'sound', media, audio?, seconds? }`. `type: 'sound'` é usado por `!figsom`.
+
+### `src/services/taskQueue.js`
+Exporta `TaskQueue` (construtor `{ delayMs = 1200, maxBatchSize = 15 }`) e a instância `taskQueue`. Métodos: `enqueue(task)` (execução sequencial com atraso entre tarefas) e `enqueueBatch(tasks)` (lote de até `maxBatchSize`). Nunca usa `Promise.all` para envios de figurinha.
+
+### `src/utils/messageParser.js`
+Funções puras (fáceis de testar, sem dependência do socket):
+- `obterTexto(mensagem)`, `normalizarTexto(texto)`, `obterMediaDireta(mensagem)`, `obterQuoted(mensagem)`, `temMediaValida(mensagem)`, `extrairAlbumId(mensagem)`, `montarQuotedKey(mensagem, chave)`, `mensagemEhAntiga(mensagem)`, `ehMensagemSistema`, `ehMensagemStub`, `ehStatusBroadcast`, `ehMensagemPropria`, `extrairComando(textoLimpo)`, `extrairMetadados(message)`, `extrairContextInfo(message)`, `unwrapMessage(message)`.
+
+### `src/utils/tempFile.js`
+Exporta `withTempDirectory(prefix, callback)` — cria diretório exclusivo em `os.tmpdir()` e o remove em `finally` (com retentativas).
+
+### `src/services/soundSticker.js` (via `src/whatsapp/soundSticker.js`)
+Exporta `createSoundStickerMessage(sock, remoteJid, stickerBuffer, audioBuffer, seconds, quoted)` — monta `StickerMessage` WebP animado com sidecar de áudio OGG/Opus cifrado para transmissão como figurinha com som.
 
 ### `commands/fig.js`
-Exporta `{ nome, aliases, run }`. A função `run(ctx)` recebe o contexto padronizado e:
-1. Valida se há mídia.
-2. Rejeita vídeos > 10s.
-3. Baixa mídia via `ctx.downloadMedia`.
-4. Converte via `criarFigurinha`.
-5. Envia via `enviarFigurinha`.
-6. `try/catch` com mensagem amigável no chat (não derruba o processo).
+Exporta `{ nome: 'fig', aliases: ['figurinha', 's', 'sticker', 'figsom'], run(ctx) }`. Valida mídia e limites, baixa via `ctx.downloadMedia`, converte via `processarMidia` e envia com `ctx.reply({ sticker })` ou `ctx.replySoundSticker` quando `!figsom`.
+
+### `commands/help.js`
+Exporta `{ nome: 'help', run(ctx) }`. Responde com a lista de comandos (`!fig`, `!figsom`), duração de até 10s e limites de 10 MB/15 MB.
 
 ---
 
@@ -156,10 +167,10 @@ Exporta `{ nome, aliases, run }`. A função `run(ctx)` recebe o contexto padron
    export const aliases = ['alias1', 'alias2'];
 
    export async function run(ctx) {
-     // ctx = { sock, remetente, mensagem, chave, args, texto, media, downloadMedia, reply }
+     // ctx = { sock, remetente, mensagem, chave, args, texto, comando, media, metadata, downloadMedia, reply, replySoundSticker }
    }
    ```
-2. O bot carrega automaticamente na inicialização.
+2. O bot carrega automaticamente na inicialização via `carregarComandos('./commands')`.
 3. O gatilho será `!nome` (e `!alias1`, etc.).
 
 ---
@@ -167,13 +178,12 @@ Exporta `{ nome, aliases, run }`. A função `run(ctx)` recebe o contexto padron
 ## Regras de estilo e código
 
 - **ES Modules** (`"type": "module"`).
-- **Logs técnicos em inglês**, sem acentos/cedilha (ex: `[MSG]`, `[fig]`, `[message-handler]`).
+- **Logs técnicos em inglês**, sem acentos/cedilha (ex: `[MSG]`, `[fig]`, `[message-handler]`, `[connection]`, `[auth]`, `[media]`).
 - Mensagens de erro para o usuário podem estar em português (idioma do WhatsApp alvo).
 - Funções puras em `messageParser.js` — sem dependência do socket.
 - `downloadMediaMessage` sempre recebe envelope `{ key, message }`.
-- Nunca usar `Promise.all` para envio de múltiplas figurinhas (usa fila sequencial com delay).
-- `getMessage` retorna `undefined` (permite `sendRetryRequest` do Baileys).
-- `auth_info/` nunca deve ser commitado (está no `.gitignore`).
+- Nunca usar `Promise.all` para envio de múltiplas figurinhas (usa fila sequencial com delay via `TaskQueue`).
+- `auth_info/` nunca deve ser commitado (está no `.gitignore`); com `REDIS_URL` as credenciais vivem no Redis/Upstash.
 
 ---
 
@@ -185,19 +195,20 @@ npm test
 node --test
 ```
 
-Testes unitários cobrem `src/utils/messageParser.js` (33 testes). Usam `node:test` e `node:assert`.
+Testes unitários cobrem `src/utils/messageParser.js`, `src/handlers/messageHandler.js` e `src/services/taskQueue.js`. Usam `node:test` e `node:assert`. Resultado esperado: **22/22 verdes** (confirmar na Fase 3).
 
 ---
 
 ## Git e versão
 
 - Branch principal: `main`.
-- Commit messages em inglês, no formato tradicional (ex: `feat:`, `fix:`, `refactor:`, `docs:`).
+- Commit messages em inglês, no formato tradicional (ex: `feat:`, `fix:`, `refactor:`, `docs:`, `test:`).
 - Não commitar `auth_info/`, `node_modules/`, `.env`.
 
 ---
 
 ## Segurança
 
-- A pasta `./auth_info/` contém credenciais de autenticação do WhatsApp (Signal Protocol). **Nunca commitar.**
+- A pasta `./auth_info/` contém credenciais de autenticação do WhatsApp (Signal Protocol) quando usada como backend local. **Nunca commitar.**
+- Quando `REDIS_URL` está definido, credenciais e chaves Signal ficam no Redis/Upstash; nunca hardcodear `REDIS_URL`, `REDIS_TOKEN`, números de telefone ou senhas no código.
 - Não hardcodear números de telefone, tokens ou senhas no código.

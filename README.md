@@ -15,23 +15,27 @@ Bot modular em Node.js 20 e Baileys, com processamento externo via FFmpeg/FFprob
 
 | Comando | Aliases | Função |
 |---|---|---|
-| `!fig` | `!figurinha`, `!s`, `!sticker`, `!figsom` | Cria figurinha estática ou animada de imagem, GIF ou vídeo |
+| `!fig` | `!figurinha`, `!s`, `!sticker` | Cria figurinha estática ou animada de imagem, GIF ou vídeo (sem som). |
+| `!figsom` | (alias de `!fig`) | Cria figurinha animada com áudio de até 10 segundos (WebP + OGG/Opus). |
+| `!help` | — | Envia a lista de comandos disponíveis ao chat. |
 
-A mídia pode vir com a legenda, em uma resposta ou em um álbum. Álbuns são deduplicados, limitados a 15 itens e processados sequencialmente com intervalo de 1,2 s. Vídeos são cortados em até 6 s.
+A mídia pode vir com a legenda, em uma resposta ou em um álbum. Álbuns são deduplicados, limitados a 15 itens e processados sequencialmente com intervalo de 1,2 s. Vídeos são cortados em até 10 s.
 
-Para vídeo com áudio, o bot tenta um `StickerMessage` MP4 experimental. Se a codificação ou o envio falhar, envia uma figurinha WebP animada e o áudio OGG/Opus separadamente. A versão instalada do Baileys não declara um campo específico de áudio em `StickerMessage`; portanto, a reprodução do MP4 como figurinha depende do cliente WhatsApp.
+Para `!figsom`, o áudio é extraído do vídeo (ou enviado como áudio) e empacotado como uma figurinha WebP animada com sidecar OGG/Opus cifrado via `StickerMessage`. A reprodução como figurinha com som depende do cliente WhatsApp.
 
 ## Arquitetura
 
 - `index.js`: inicia healthcheck, comandos, fila e conexão; trata `SIGINT`/`SIGTERM`.
-- `src/server/healthServer.js`: `GET /` e `GET /health` em `0.0.0.0:7860`.
+- `src/server/healthServer.js`: `GET /`, `GET /health`, `GET /debug/last-upsert`, `GET /pairing-qr` e `GET /debug/pairing-qr.png` em `0.0.0.0:7860`.
 - `src/auth/authState.js`: Redis TCP/Upstash REST quando `REDIS_URL` existe; caso contrário, `./auth_info`.
-- `src/whatsapp/connection.js`: pareamento por código, reconexão exponencial e preservação da sessão no status 515.
+- `src/whatsapp/connection.js`: pareamento por código ou QR, reconexão exponencial e preservação da sessão no status 515.
 - `src/handlers/messageHandler.js`: filtros, metadados, anti-loop, álbuns, comandos e hook `onFallbackMessage`.
 - `src/services/mediaProcessor.js`: FFmpeg com argumentos sem shell, timeout de 25 s, limites de mídia e compressão progressiva.
 - `src/services/taskQueue.js`: fila sequencial global e limite de lote.
 - `src/utils/tempFile.js`: diretórios exclusivos em `os.tmpdir()` e remoção em `finally`.
-- `commands/fig.js`: comando isolado, carregado dinamicamente.
+- `commands/fig.js`: comando isolado (`!fig` / `!figsom`), carregado dinamicamente.
+- `commands/help.js`: comando `!help`, carregado dinamicamente.
+- `src/whatsapp/soundSticker.js`: monta figurinha com som (WebP animado + áudio OGG/Opus).
 
 `GET /health` responde rapidamente com JSON neste formato:
 
@@ -78,30 +82,25 @@ Pré-requisitos: Node.js 20+, FFmpeg e FFprobe no `PATH`, e um banco Upstash.
 6. Aguarde `WhatsApp connected`. O status 515 após o pareamento é esperado; a sessão é preservada e a reconexão ocorre automaticamente. As credenciais ficam no Redis, não em `auth_info/`.
 7. Teste `curl http://localhost:7860/health` e envie `!fig` em uma mídia. Depois use `Ctrl+C` para validar o desligamento ordenado.
 
-## Deploy no Hugging Face Docker Spaces
+## Deploy no Render
 
-1. Crie um Space do tipo **Docker**. O frontmatter YAML no início deste README declara `sdk: docker` e `app_port: 7860`.
-2. Envie o código ao repositório do Space, sem `.env` nem `auth_info/`.
-3. Em **Settings > Variables and secrets**, cadastre como **Secrets**:
-   - `REDIS_URL`: URL TCP com senha ou URL REST;
-   - `REDIS_TOKEN`: somente para REST;
-   - `PHONE_NUMBER`: recomendado para permitir um novo pareamento; pode ser removido depois que a sessão estiver registrada.
-4. Cadastre como variáveis não sensíveis, se quiser valores diferentes dos padrões: `PACK_NAME`, `AUTHOR_NAME`, `REDIS_PREFIX`, `TASK_DELAY_MS`, `MAX_BATCH_SIZE`, `MAX_IMAGE_MB` e `MAX_VIDEO_MB`. Não configure `PORT`, pois o padrão já é `7860`.
-5. Aguarde o build e confirme `https://SEU-USUARIO-NOME-DO-SPACE.hf.space/health`.
+O deploy principal é no **Render**, com build automático a cada push em `main`.
 
-O container instala FFmpeg como root e depois roda como `user` UID 1000 em `/home/user/app`. Sem `REDIS_URL`, a sessão se perde quando o disco efêmero é recriado; Redis é obrigatório para persistência no Space.
+1. Crie um serviço **Web Service** no Render conectando o repositório `bot_whatsapp`.
+2. O `Dockerfile` (Node 20 Alpine) instala FFmpeg, expõe a porta 7860 e roda com heap máximo de 256 MB. Não configure `PORT` manualmente; o padrão é `7860`.
+3. Em **Environment Variables**, cadastre:
+   - `REDIS_URL`: URL TCP com senha ou URL REST do Upstash;
+   - `REDIS_TOKEN`: somente para Upstash REST (também aceita `UPSTASH_REDIS_REST_TOKEN`);
+   - `PHONE_NUMBER`: DDI + DDD + número, apenas dígitos, para o primeiro pareamento.
+4. Variáveis opcionais (com os padrões em `src/config.js`): `PACK_NAME`, `AUTHOR_NAME`, `REDIS_PREFIX`, `TASK_DELAY_MS`, `MAX_BATCH_SIZE`, `MAX_IMAGE_MB`, `MAX_VIDEO_MB`.
+5. Não cadastre `.env`, `auth_info/` nem tokens no repositório.
+6. Aguarde o build e confirme `https://SEU-SERVICO.onrender.com/health` → `{"status":"ok","whatsapp":"..."}`.
 
-### Ping HTTP para Space privado
+O primeiro start exibe o `PAIRING CODE:` nos logs do Render. No celular do bot, abra **WhatsApp > Aparelhos conectados > Conectar um aparelho > Conectar com número de telefone** e digite o código. Aguarde `WhatsApp connected`. Sem `REDIS_URL`, a sessão se perde a cada reinício do disco efêmero do Render.
 
-No Cron-job.org, crie um job de 5 em 5 minutos:
+## Alternativa: Hugging Face (legado)
 
-- **URL:** `https://SEU-USUARIO-NOME-DO-SPACE.hf.space/health`
-- **Método:** `GET`
-- **Header:** `Authorization: Bearer <HF_TOKEN>`
-- **Token:** um token Hugging Face de **leitura**, com acesso apenas ao necessário. Guarde-o somente no cabeçalho protegido do Cron-job.org; não o cadastre no código nem nas variáveis do bot.
-- **Sucesso esperado:** HTTP 200 e JSON com `"status":"ok"`.
-
-O ping reduz inatividade, mas não é garantia contratual de disponibilidade 24/7 nem substitui os limites e políticas do plano gratuito do Hugging Face.
+O frontmatter YAML no início deste README declara `sdk: docker` e `app_port: 7860`, mantido como referência histórica para deploys em Hugging Face Docker Spaces.
 
 ## Novos comandos e persona futura
 
