@@ -1,5 +1,6 @@
 import { config } from './src/config.js';
 import { carregarComandos, setFallbackMessageHandler } from './src/handlers/messageHandler.js';
+import { criarPersonaHandler } from './src/handlers/personaHandler.js';
 import { startHealthServer } from './src/server/healthServer.js';
 import { TaskQueue } from './src/services/taskQueue.js';
 import { startConnection } from './src/whatsapp/connection.js';
@@ -43,7 +44,17 @@ try {
   });
   const comandos = await carregarComandos('./commands');
   const fila = new TaskQueue({ delayMs: config.taskDelayMs, maxBatchSize: config.maxBatchSize });
-  setFallbackMessageHandler(await import('./src/handlers/personaHandler.js').then(({ criarPersonaHandler }) => criarPersonaHandler({ groqApiKey: config.groqApiKey, groqModel: config.groqModel, groqFallbackModel: config.groqFallbackModel, redisUrl: config.redisUrl, redisToken: config.redisToken, redisPrefix: 'bot-zap:persona:', personaHistoryMaxMessages: config.personaHistoryMaxMessages, personaHistoryTtlSeconds: config.personaHistoryTtlSeconds, personaRateLimitMs: config.personaRateLimitMs })));
+  setFallbackMessageHandler(criarPersonaHandler({
+    groqApiKey: config.groqApiKey,
+    groqModel: config.groqModel,
+    groqFallbackModel: config.groqFallbackModel,
+    redisUrl: config.redisUrl,
+    redisToken: config.redisToken,
+    redisPrefix: 'bot-zap:persona:',
+    personaHistoryMaxMessages: config.personaHistoryMaxMessages,
+    personaHistoryTtlSeconds: config.personaHistoryTtlSeconds,
+    personaRateLimitMs: config.personaRateLimitMs,
+  }));
   connection = startConnection({
     config,
     comandos,
