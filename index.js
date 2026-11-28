@@ -1,5 +1,5 @@
 import { config } from './src/config.js';
-import { carregarComandos } from './src/handlers/messageHandler.js';
+import { carregarComandos, setFallbackMessageHandler } from './src/handlers/messageHandler.js';
 import { startHealthServer } from './src/server/healthServer.js';
 import { TaskQueue } from './src/services/taskQueue.js';
 import { startConnection } from './src/whatsapp/connection.js';
@@ -43,6 +43,7 @@ try {
   });
   const comandos = await carregarComandos('./commands');
   const fila = new TaskQueue({ delayMs: config.taskDelayMs, maxBatchSize: config.maxBatchSize });
+  setFallbackMessageHandler(async () => {});
   connection = startConnection({
     config,
     comandos,

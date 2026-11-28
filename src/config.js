@@ -56,4 +56,10 @@ export const config = Object.freeze({
   maxBatchSize: integerEnv('MAX_BATCH_SIZE', 15, { min: 1, max: 15 }),
   maxImageBytes: integerEnv('MAX_IMAGE_MB', 10, { min: 1, max: 25 }) * 1024 * 1024,
   maxVideoBytes: integerEnv('MAX_VIDEO_MB', 15, { min: 1, max: 25 }) * 1024 * 1024,
+  groqApiKey: process.env.GROQ_API_KEY?.trim() || '',
+  groqModel: process.env.GROQ_MODEL?.trim() || 'llama-3.3-70b-versatile',
+  groqFallbackModel: process.env.GROQ_FALLBACK_MODEL?.trim() || 'llama-3.1-8b-instant',
+  personaHistoryMaxMessages: integerEnv('PERSONA_HISTORY_MAX_MESSAGES', 12, { min: 2, max: 40 }),
+  personaHistoryTtlSeconds: integerEnv('PERSONA_HISTORY_TTL_SECONDS', 21600, { min: 60, max: 604800 }),
+  personaRateLimitMs: integerEnv('PERSONA_RATE_LIMIT_MS', 8000, { min: 1000, max: 60000 }),
 });

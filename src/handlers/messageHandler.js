@@ -14,6 +14,14 @@ const MAX_ALBUM_CACHE = 30;
 const RATE_LIMIT_WINDOW_MS = 60 * 1000;
 const RATE_LIMIT_MAX = 30;
 
+const noopFallbackMessageHandler = async () => {};
+let registeredFallbackMessageHandler = noopFallbackMessageHandler;
+
+export function setFallbackMessageHandler(handler) {
+  if (typeof handler !== 'function') throw new TypeError('Fallback message handler must be a function');
+  registeredFallbackMessageHandler = handler;
+}
+
 const MESSAGE_WRAPPERS = [
   'deviceSentMessage',
   'ephemeralMessage',
@@ -88,7 +96,7 @@ export function criarMessageHandler({
   sock,
   comandos,
   fila = taskQueue,
-  onFallbackMessage = async () => {},
+  onFallbackMessage = null,
   maxLote = 15,
   botJids = [],
   messageCache,
@@ -392,7 +400,7 @@ export function criarMessageHandler({
 
     if (metadata.isMentionedBot || metadata.isReplyToBot) {
       const ctx = createContext(message, null, targetFor(message, null, content), metadata);
-      await onFallbackMessage(ctx);
+      await (onFallbackMessage || registeredFallbackMessageHandler)(ctx);
     }
   }
 
