@@ -5,6 +5,7 @@ import { criarMessageHandler } from '../src/handlers/messageHandler.js';
 
 function makeSock() {
   return {
+    ev: { on: () => {} },
     sendMessage: async () => ({ key: { id: 'sent-1' } }),
   };
 }
