@@ -1,0 +1,249 @@
+import Redis from 'ioredis';
+
+const DEFAULT_REDIS_PREFIX = 'bot-zap:persona:';
+const DEFAULT_TTL_SECONDS = 21600;
+const DEFAULT_MAX_MESSAGES = 12;
+const DEFAULT_MAX_LOCAL_CHATS = 50;
+const MAX_CONTENT_CHARS = 4000;
+const REST_TIMEOUT_MS = 5000;
+
+function cloneMessages(messages) {
+  return messages.map(message => ({ ...message }));
+}
+
+function sanitizeMessages(value, maxMessages) {
+  if (!Array.isArray(value)) return [];
+  const messages = [];
+  for (const message of value) {
+    if (!message || !['user', 'assistant'].includes(message.role)) continue;
+    if (typeof message.content !== 'string' || !message.content.trim()) continue;
+    messages.push({
+      role: message.role,
+      content: message.content.trim().slice(0, MAX_CONTENT_CHARS),
+    });
+  }
+  return messages.slice(-Math.max(0, maxMessages));
+}
+
+function parseMessages(raw, maxMessages) {
+  if (raw === null || raw === undefined || raw === '') return [];
+  const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+  return sanitizeMessages(parsed, maxMessages);
+}
+
+function createRestTransport(redisUrl, redisToken, fetchImpl) {
+  if (!redisToken) throw new Error('REDIS_TOKEN_REQUIRED');
+  if (typeof fetchImpl !== 'function') throw new Error('FETCH_REQUIRED');
+  const baseUrl = redisUrl.replace(/\/$/, '');
+
+  return {
+    async command(args) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), REST_TIMEOUT_MS);
+      timer.unref();
+      let response;
+      try {
+        response = await fetchImpl(baseUrl, {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${redisToken}`,
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify(args),
+          signal: controller.signal,
+        });
+        const payload = await response.json();
+        if (!response.ok || payload?.error) throw new Error('REDIS_REST_ERROR');
+        return payload?.result;
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+    close: async () => {},
+  };
+}
+
+function createTcpTransport(redisClient) {
+  let connectionWarningShown = false;
+  if (typeof redisClient.on === 'function') {
+    redisClient.on('error', () => {
+      if (connectionWarningShown) return;
+      connectionWarningShown = true;
+      console.warn('[memory] Redis TCP connection error; local fallback remains available');
+    });
+  }
+
+  return {
+    async command(args) {
+      if (redisClient.status === 'wait' && typeof redisClient.connect === 'function') {
+        await redisClient.connect();
+      }
+      return redisClient.call(...args);
+    },
+    async close() {
+      if (redisClient.status === 'wait' || redisClient.status === 'end') return;
+      try {
+        if (typeof redisClient.quit === 'function') await redisClient.quit();
+        else redisClient.disconnect?.();
+      } catch {
+        redisClient.disconnect?.();
+      }
+    },
+  };
+}
+
+export function criarMemoriaPersona({
+  redisUrl = '',
+  redisToken = '',
+  redisPrefix = DEFAULT_REDIS_PREFIX,
+  ttlSeconds = DEFAULT_TTL_SECONDS,
+  maxMessages = DEFAULT_MAX_MESSAGES,
+  maxLocalChats = DEFAULT_MAX_LOCAL_CHATS,
+  fetchImpl = globalThis.fetch,
+  agora = () => Date.now(),
+  redisClient = null,
+} = {}) {
+  const localChats = new Map();
+  const pendingWrites = new Map();
+  const ttlMs = ttlSeconds * 1000;
+  let revisionCounter = 0;
+  let remote = null;
+  let closePromise = null;
+
+  if (redisUrl) {
+    try {
+      remote = /^https?:\/\//i.test(redisUrl)
+        ? createRestTransport(redisUrl, redisToken, fetchImpl)
+        : createTcpTransport(redisClient || new Redis(redisUrl, {
+          lazyConnect: true,
+          maxRetriesPerRequest: 1,
+          enableOfflineQueue: false,
+          connectTimeout: 5000,
+          keepAlive: 30000,
+          retryStrategy: attempts => attempts <= 3 ? attempts * 500 : null,
+        }));
+    } catch {
+      console.warn('[memory] Redis initialization failed; using local memory only');
+    }
+  }
+
+  function readLocal(chatId) {
+    const entry = localChats.get(chatId);
+    if (!entry) return null;
+    if (entry.expiresAt <= agora()) {
+      localChats.delete(chatId);
+      return null;
+    }
+    localChats.delete(chatId);
+    localChats.set(chatId, entry);
+    return entry;
+  }
+
+  function writeLocal(chatId, messages, { dirty, deleted = false }) {
+    const entry = {
+      messages: sanitizeMessages(messages, maxMessages),
+      dirty,
+      deleted,
+      revision: ++revisionCounter,
+      expiresAt: agora() + ttlMs,
+    };
+    localChats.delete(chatId);
+    localChats.set(chatId, entry);
+    while (localChats.size > Math.max(0, maxLocalChats)) {
+      const oldest = localChats.keys().next().value;
+      if (oldest === undefined) break;
+      localChats.delete(oldest);
+    }
+    return entry;
+  }
+
+  async function enqueueRemote(chatId, operation) {
+    const previous = pendingWrites.get(chatId) || Promise.resolve();
+    const current = previous.catch(() => {}).then(operation);
+    pendingWrites.set(chatId, current);
+    try {
+      await current;
+    } finally {
+      if (pendingWrites.get(chatId) === current) pendingWrites.delete(chatId);
+    }
+  }
+
+  async function obterHistorico(chatId) {
+    if (!remote) return cloneMessages(readLocal(chatId)?.messages || []);
+    const backend = remote;
+
+    try {
+      const raw = await backend.command(['GET', `${redisPrefix}history:${chatId}`]);
+      const current = readLocal(chatId);
+      if (current?.dirty) return cloneMessages(current.messages);
+
+      const messages = parseMessages(raw, maxMessages);
+      if (messages.length) writeLocal(chatId, messages, { dirty: false });
+      else localChats.delete(chatId);
+      return cloneMessages(messages);
+    } catch {
+      console.warn('[memory] Redis read failed; using local fallback');
+      return cloneMessages(readLocal(chatId)?.messages || []);
+    }
+  }
+
+  async function adicionarMensagem(chatId, role, content) {
+    if (!['user', 'assistant'].includes(role)) throw new TypeError('Invalid history role');
+    if (typeof content !== 'string' || !content.trim()) throw new TypeError('History content must be text');
+
+    const previous = readLocal(chatId);
+    const entry = writeLocal(chatId, [...(previous?.messages || []), { role, content }], {
+      dirty: Boolean(remote),
+    });
+    if (!remote) return;
+    const backend = remote;
+
+    await enqueueRemote(chatId, async () => {
+      const snapshot = readLocal(chatId);
+      if (!snapshot || snapshot.deleted) return;
+      const revision = snapshot.revision;
+      const serialized = JSON.stringify(snapshot.messages);
+      try {
+        await backend.command([
+          'SET', `${redisPrefix}history:${chatId}`, serialized, 'EX', String(ttlSeconds),
+        ]);
+        const current = readLocal(chatId);
+        if (current?.revision === revision) current.dirty = false;
+      } catch {
+        console.warn(`[memory] Redis write failed; ${entry.messages.length} message(s) retained locally`);
+      }
+    });
+  }
+
+  async function limparHistorico(chatId) {
+    if (!remote) {
+      localChats.delete(chatId);
+      return;
+    }
+    const backend = remote;
+    const tombstone = writeLocal(chatId, [], { dirty: true, deleted: true });
+
+    await enqueueRemote(chatId, async () => {
+      try {
+        await backend.command(['DEL', `${redisPrefix}history:${chatId}`]);
+        const current = readLocal(chatId);
+        if (current?.revision === tombstone.revision) localChats.delete(chatId);
+      } catch {
+        console.warn('[memory] Redis delete failed; local history remains cleared');
+      }
+    });
+  }
+
+  async function fechar() {
+    if (closePromise) return closePromise;
+    const backend = remote;
+    remote = null;
+    closePromise = (async () => {
+      for (const pending of pendingWrites.values()) await pending.catch(() => {});
+      if (backend) await backend.close();
+    })();
+    return closePromise;
+  }
+
+  return { obterHistorico, adicionarMensagem, limparHistorico, fechar };
+}
