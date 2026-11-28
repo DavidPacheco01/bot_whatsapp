@@ -1,0 +1,156 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { criarPersonaHandler } from '../src/handlers/personaHandler.js';
+
+function createMemoryFake() {
+  const historyCalls = [];
+  const additions = [];
+  return {
+    historyCalls,
+    additions,
+    obterHistorico: async chatId => {
+      historyCalls.push(chatId);
+      return [{ role: 'user', content: 'previous question' }];
+    },
+    adicionarMensagem: async (chatId, role, content) => {
+      additions.push({ chatId, role, content });
+    },
+  };
+}
+
+function createContext(replies) {
+  return {
+    texto: 'current question',
+    remetente: 'chat-a',
+    reply: async content => {
+      replies.push(content);
+    },
+  };
+}
+
+test('replies when llm succeeds', async () => {
+  const replies = [];
+  const generateCalls = [];
+  const memory = createMemoryFake();
+  const handler = criarPersonaHandler({
+    groqApiKey: 'test-key',
+    llmClient: {
+      generate: async options => {
+        generateCalls.push(options);
+        return 'Mila response';
+      },
+    },
+    memory,
+    agora: () => 1000,
+    cooldownMap: new Map(),
+  });
+
+  await handler(createContext(replies));
+
+  assert.deepEqual(replies, [{ text: 'Mila response' }]);
+  assert.deepEqual(memory.historyCalls, ['chat-a']);
+  assert.equal(generateCalls.length, 1);
+  assert.ok(generateCalls[0].systemPrompt.includes('Mila'));
+  assert.deepEqual(generateCalls[0].history, [
+    { role: 'user', content: 'previous question' },
+  ]);
+  assert.equal(generateCalls[0].userMessage, 'current question');
+  assert.deepEqual(memory.additions, [
+    { chatId: 'chat-a', role: 'user', content: 'current question' },
+    { chatId: 'chat-a', role: 'assistant', content: 'Mila response' },
+  ]);
+});
+
+test('silent when GROQ_API_KEY is empty', async () => {
+  const replies = [];
+  const memory = createMemoryFake();
+  let generateCalls = 0;
+  const handler = criarPersonaHandler({
+    groqApiKey: '',
+    llmClient: {
+      generate: async () => {
+        generateCalls += 1;
+        return 'unexpected';
+      },
+    },
+    memory,
+  });
+
+  await assert.doesNotReject(handler(createContext(replies)));
+  assert.equal(replies.length, 0);
+  assert.equal(generateCalls, 0);
+  assert.equal(memory.historyCalls.length, 0);
+});
+
+test('silent on LLM timeout', async () => {
+  const replies = [];
+  const memory = createMemoryFake();
+  const handler = criarPersonaHandler({
+    groqApiKey: 'test-key',
+    llmClient: {
+      generate: async () => {
+        const error = new Error('Request aborted');
+        error.name = 'AbortError';
+        throw error;
+      },
+    },
+    memory,
+    agora: () => 1000,
+  });
+
+  await assert.doesNotReject(handler(createContext(replies)));
+  assert.equal(replies.length, 0);
+  assert.equal(memory.additions.length, 0);
+});
+
+test('silent on LLM 429', async () => {
+  const replies = [];
+  const memory = createMemoryFake();
+  const handler = criarPersonaHandler({
+    groqApiKey: 'test-key',
+    llmClient: {
+      generate: async () => {
+        const error = new Error('Rate limited');
+        error.status = 429;
+        throw error;
+      },
+    },
+    memory,
+    agora: () => 1000,
+  });
+
+  await assert.doesNotReject(handler(createContext(replies)));
+  assert.equal(replies.length, 0);
+  assert.equal(memory.additions.length, 0);
+});
+
+test('silent when cooldown blocks', async () => {
+  const replies = [];
+  const memory = createMemoryFake();
+  const cooldownMap = new Map();
+  const cooldownCalls = [];
+  let generateCalls = 0;
+  const handler = criarPersonaHandler({
+    groqApiKey: 'test-key',
+    llmClient: {
+      generate: async () => {
+        generateCalls += 1;
+        return 'unexpected';
+      },
+    },
+    memory,
+    cooldownMap,
+    agora: () => 1234,
+    personaRateLimitMs: 8000,
+    podeResponderImpl: (...args) => {
+      cooldownCalls.push(args);
+      return { permitido: false };
+    },
+  });
+
+  await assert.doesNotReject(handler(createContext(replies)));
+  assert.equal(replies.length, 0);
+  assert.equal(generateCalls, 0);
+  assert.equal(memory.historyCalls.length, 0);
+  assert.deepEqual(cooldownCalls, [[cooldownMap, 'chat-a', 1234, 8000]]);
+});

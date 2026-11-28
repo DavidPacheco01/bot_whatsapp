@@ -43,7 +43,7 @@ try {
   });
   const comandos = await carregarComandos('./commands');
   const fila = new TaskQueue({ delayMs: config.taskDelayMs, maxBatchSize: config.maxBatchSize });
-  setFallbackMessageHandler(async () => {});
+  setFallbackMessageHandler(await import('./src/handlers/personaHandler.js').then(({ criarPersonaHandler }) => criarPersonaHandler({ groqApiKey: config.groqApiKey, groqModel: config.groqModel, groqFallbackModel: config.groqFallbackModel, redisUrl: config.redisUrl, redisToken: config.redisToken, redisPrefix: 'bot-zap:persona:', personaHistoryMaxMessages: config.personaHistoryMaxMessages, personaHistoryTtlSeconds: config.personaHistoryTtlSeconds, personaRateLimitMs: config.personaRateLimitMs })));
   connection = startConnection({
     config,
     comandos,
