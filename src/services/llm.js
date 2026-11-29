@@ -124,6 +124,7 @@ export function createGroqClient({
   }
 
   async function requestModel(model, options) {
+    const startedAt = Date.now();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     timer.unref();
@@ -157,13 +158,14 @@ export function createGroqClient({
     }
 
     if (!response.ok) {
-      console.warn(`[llm] Groq HTTP error model=${model} status=${response.status}`);
+      console.warn(`[llm] Groq HTTP error model=${model} status=${response.status} durationMs=${Date.now() - startedAt}`);
       throw requestError(response.status === 429 ? 'LLM_RATE_LIMIT' : 'LLM_HTTP_ERROR', response.status);
     }
     const content = payload?.choices?.[0]?.message?.content;
     if (typeof content !== 'string' || !content.trim()) {
       throw requestError('LLM_INVALID_RESPONSE');
     }
+    console.log(`[llm] Groq response model=${model} durationMs=${Date.now() - startedAt}`);
     return content.trim();
   }
 
