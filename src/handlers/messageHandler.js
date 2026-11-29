@@ -102,9 +102,20 @@ export function criarMessageHandler({
   messageCache,
 }) {
   const sentMessageIds = createSentMessageIds();
+  const recentBotMessageIds = new Set();
   const pendingStickerAcks = new Set();
   const albums = new Map();
   const rateLimits = new Map();
+
+  function rememberBotMessageId(remoteJid, id) {
+    if (!id) return;
+    const key = `${remoteJid}:${id}`;
+    recentBotMessageIds.delete(key);
+    recentBotMessageIds.add(key);
+    if (recentBotMessageIds.size > 500) {
+      recentBotMessageIds.delete(recentBotMessageIds.values().next().value);
+    }
+  }
 
   sock.ev.on('messages.update', updates => {
     for (const { key, update } of updates || []) {
@@ -131,8 +142,14 @@ export function criarMessageHandler({
   }
 
   function send(remoteJid, content, quoted, options = {}) {
+    const startedAt = Date.now();
     return sock.sendMessage(remoteJid, content, { ...options, quoted }).then(result => {
+      const durationMs = Date.now() - startedAt;
       sentMessageIds.add(result?.key?.id);
+      rememberBotMessageId(remoteJid, result?.key?.id);
+      if (typeof content?.text === 'string' && durationMs >= 1000) {
+        console.warn(`[send] WhatsApp text send was slow durationMs=${durationMs}`);
+      }
       if (messageCache && result?.key?.id) {
         messageCache.set({ remoteJid, id: result.key.id }, content);
       }
@@ -148,6 +165,7 @@ export function criarMessageHandler({
   async function sendSoundSticker(remoteJid, sticker, audio, seconds, quoted) {
     const outgoing = await createSoundStickerMessage(sock, remoteJid, sticker, audio, seconds, quoted);
     sentMessageIds.add(outgoing.key.id);
+    rememberBotMessageId(remoteJid, outgoing.key.id);
     if (messageCache) messageCache.set({ remoteJid, id: outgoing.key.id }, outgoing.message);
     pendingStickerAcks.add(outgoing.key.id);
     setTimeout(() => pendingStickerAcks.delete(outgoing.key.id), 10 * 60 * 1000).unref();
@@ -360,7 +378,8 @@ export function criarMessageHandler({
           botJids.some(botJid => parser.normalizeJid(jid) === parser.normalizeJid(botJid))
         ) || false,
       isReplyToBot: baseMetadata.isReplyToBot ||
-        botJids.some(botJid => parser.normalizeJid(contextInfo.participant) === parser.normalizeJid(botJid)),
+        botJids.some(botJid => parser.normalizeJid(contextInfo.participant) === parser.normalizeJid(botJid)) ||
+        recentBotMessageIds.has(`${remoteJid}:${contextInfo.stanzaId}`),
     };
     const commandInfo = parser.extrairComando(metadata.textoLimpo);
     const directMedia = parser.obterMediaDireta(content);
@@ -481,6 +500,7 @@ export function criarMessageHandler({
 
   handler.close = () => {
     sentMessageIds.clear();
+    recentBotMessageIds.clear();
     for (const album of albums.values()) clearTimeout(album.timer);
     albums.clear();
   };

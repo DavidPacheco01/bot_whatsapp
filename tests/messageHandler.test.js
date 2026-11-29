@@ -125,6 +125,40 @@ test('handler sendTo stores proactive text in the persona chat history', async (
   assert.deepEqual(remembered, [{ chatId: 'group@g.us', text: 'Reminder' }]);
 });
 
+test('recognizes replies to its recent outgoing message by quoted stanza ID', async () => {
+  const botJid = '5511777777777@s.whatsapp.net';
+  const contexts = [];
+  const { handler } = handlerSetup({
+    onFallbackMessage: async ctx => contexts.push(ctx),
+  });
+  await handler.sendTo('120363000000000000@g.us', 'Assignment reminder');
+  const message = {
+    key: {
+      remoteJid: '120363000000000000@g.us',
+      participant: '5511999999999@s.whatsapp.net',
+      id: 'reply-1',
+      fromMe: false,
+    },
+    message: {
+      extendedTextMessage: {
+        text: 'que trabalho?',
+        contextInfo: {
+          stanzaId: 'sent-1',
+          participant: botJid,
+          quotedMessage: { conversation: 'Assignment reminder' },
+        },
+      },
+    },
+  };
+
+  await handler({ type: 'notify', messages: [message] });
+
+  assert.equal(contexts.length, 1);
+  assert.equal(contexts[0].texto, 'que trabalho?');
+  assert.equal(contexts[0].metadata.isReplyToBot, true);
+  assert.equal(contexts[0].metadata.quotedText, 'Assignment reminder');
+});
+
 test('handler executes command from imageMessage inside deviceSentMessage.message (fromMe=true)', async () => {
   const { handler, calls } = handlerSetup();
 
