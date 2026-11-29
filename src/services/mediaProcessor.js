@@ -173,7 +173,7 @@ async function injectExif(buffer, options) {
 
 async function encodeStatic(temp, input, options) {
   const output = temp.path('sticker.webp');
-  const qualities = [80, 60, 40];
+  const qualities = [100, 80, 60, 40];
   for (const quality of qualities) {
     await runBinary('ffmpeg', ffmpegArguments(input, output, [
       '-an', '-sn', '-dn', '-frames:v', '1',
