@@ -174,7 +174,7 @@ test('buildChatPayload enables browser search only when requested', () => {
       { role: 'system', content: 'System prompt' },
       { role: 'user', content: 'Hello' },
     ],
-    temperature: 0.7,
+    temperature: 1,
     stream: false,
     max_completion_tokens: 2048,
     tools: [{ type: 'browser_search' }],

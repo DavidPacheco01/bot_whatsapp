@@ -73,7 +73,7 @@ export function buildChatPayload({
   const payload = {
     model,
     messages,
-    temperature: 0.7,
+    temperature: webSearch ? 1 : 0.7,
     max_tokens: MAX_OUTPUT_TOKENS,
     stream: false,
   };
@@ -170,7 +170,16 @@ export function createGroqClient({
     }
 
     if (!response.ok) {
-      console.warn(`[llm] Groq HTTP error model=${model} status=${response.status} durationMs=${Date.now() - startedAt}`);
+      const providerError = payload?.error || {};
+      const diagnostic = ['code', 'param', 'type']
+        .map(key => {
+          const value = providerError[key];
+          return typeof value === 'string' && /^[a-zA-Z0-9_.-]{1,80}$/.test(value)
+            ? ` ${key}=${value}`
+            : '';
+        })
+        .join('');
+      console.warn(`[llm] Groq HTTP error model=${model} status=${response.status}${diagnostic} durationMs=${Date.now() - startedAt}`);
       throw requestError(response.status === 429 ? 'LLM_RATE_LIMIT' : 'LLM_HTTP_ERROR', response.status);
     }
     const content = payload?.choices?.[0]?.message?.content;
