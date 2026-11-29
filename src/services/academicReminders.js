@@ -35,8 +35,8 @@ function dateOffset(date, offsetDays) {
   return shifted.toISOString().slice(0, 10);
 }
 
-export function shouldSendAcademicReminder(assignment, now = new Date()) {
-  return localDateInZone(now, assignment.timeZone) === dateOffset(assignment.dueDate, -1) &&
+export function shouldSendAcademicReminder(assignment, now = new Date(), daysBefore = 1) {
+  return localDateInZone(now, assignment.timeZone) === dateOffset(assignment.dueDate, -daysBefore) &&
     localTimeInZone(now, assignment.timeZone) >= '09:00';
 }
 
@@ -133,21 +133,24 @@ export function startAcademicReminders({
   let runningCheck = null;
   let warnedAboutLocalState = false;
 
-  async function claim(assignment) {
-    if (localClaims.has(assignment.id)) return null;
+  async function claim(assignment, reminder) {
+    const reminderKey = reminder.daysBefore === 1
+      ? assignment.id
+      : `${assignment.id}:${reminder.id}`;
+    if (localClaims.has(reminderKey)) return null;
     if (!store.persistent) {
-      localClaims.add(assignment.id);
+      localClaims.add(reminderKey);
       let completed = false;
       return {
-        release: async () => { if (!completed) localClaims.delete(assignment.id); },
+        release: async () => { if (!completed) localClaims.delete(reminderKey); },
         complete: async () => { completed = true; },
       };
     }
 
-    const sentKey = `bot-zap:academic:reminder:${assignment.id}:sent`;
-    const lockKey = `bot-zap:academic:reminder:${assignment.id}:lock`;
+    const sentKey = `bot-zap:academic:reminder:${reminderKey}:sent`;
+    const lockKey = `bot-zap:academic:reminder:${reminderKey}:lock`;
     if (await store.command(['GET', sentKey])) {
-      localClaims.add(assignment.id);
+      localClaims.add(reminderKey);
       return null;
     }
 
@@ -156,7 +159,7 @@ export function startAcademicReminders({
       'SET', lockKey, token, 'NX', 'EX', String(CLAIM_TTL_SECONDS),
     ]);
     if (acquired !== 'OK') return null;
-    localClaims.add(assignment.id);
+    localClaims.add(reminderKey);
     let completed = false;
 
     return {
@@ -169,7 +172,7 @@ export function startAcademicReminders({
         }
       },
       async release() {
-        if (!completed) localClaims.delete(assignment.id);
+        if (!completed) localClaims.delete(reminderKey);
         const script = "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end";
         await store.command(['EVAL', script, '1', lockKey, token]);
       },
@@ -179,13 +182,19 @@ export function startAcademicReminders({
   async function runCheck() {
     try {
       const today = now();
-      const due = assignments.filter(assignment => shouldSendAcademicReminder(assignment, today));
+      const due = assignments.flatMap(assignment => (assignment.reminders || [{
+        id: 'day-before',
+        daysBefore: 1,
+        text: assignment.reminderText,
+      }])
+        .filter(reminder => shouldSendAcademicReminder(assignment, today, reminder.daysBefore))
+        .map(reminder => ({ assignment, reminder })));
       if (!due.length) return;
 
-      for (const assignment of due) {
+      for (const { assignment, reminder } of due) {
         let claimState;
         try {
-          claimState = await claim(assignment);
+          claimState = await claim(assignment, reminder);
         } catch (error) {
           console.warn(`[academic] Reminder state unavailable: ${error.code || error.name || 'error'}`);
           continue;
@@ -199,11 +208,11 @@ export function startAcademicReminders({
             warnedAboutLocalState = true;
             console.warn('[academic] REDIS_URL is missing; reminder deduplication is process-local');
           }
-          await sendMessage(groupJid, assignment.reminderText);
+          await sendMessage(groupJid, reminder.text);
           await claimState.complete();
-          console.log(`[academic] Reminder sent assignment=${assignment.id}`);
+          console.log(`[academic] Reminder sent assignment=${assignment.id} reminder=${reminder.id}`);
         } catch (error) {
-          console.error(`[academic] Reminder send failed assignment=${assignment.id} reason=${error.code || error.name || 'error'}`);
+          console.error(`[academic] Reminder send failed assignment=${assignment.id} reminder=${reminder.id} reason=${error.code || error.name || 'error'}`);
         } finally {
           await claimState.release().catch(() => {});
         }

@@ -8,7 +8,18 @@ export const ACADEMIC_ASSIGNMENTS = [
     dueDate: '2026-11-30',
     dueTime: '23:59',
     timeZone: 'America/Sao_Paulo',
-    reminderText: 'Gente, amanhã (30/11) é o prazo final para enviar a Atividade Somativa 2 (Semana 8) de Fundamentos de Programação Web, até 23h59 (horário de Brasília). Não esqueçam de clicar em *Enviar resposta* e aguardar o comprovante: *Salvar* deixa a atividade só como rascunho.',
+    reminders: [
+      {
+        id: 'day-before',
+        daysBefore: 1,
+        text: 'Gente, amanhã (30/11) é o prazo final para enviar a Atividade Somativa 2 (Semana 8) de Fundamentos de Programação Web, até 23h59 (horário de Brasília). Não esqueçam de clicar em *Enviar resposta* e aguardar o comprovante: *Salvar* deixa a atividade só como rascunho.',
+      },
+      {
+        id: 'due-day',
+        daysBefore: 0,
+        text: 'Bom dia, gente! Passando para lembrar que *hoje (30/11) vence a Atividade Somativa 2 (Semana 8) de Fundamentos de Programação Web, às 23h59 (horário de Brasília)*. Confiram se clicaram em *Enviar resposta* e aguardem o comprovante; *Salvar* deixa a atividade como rascunho.',
+      },
+    ],
     context: [
       'Curso/disciplina: Fundamentos de Programação Web.',
       'Atividade: Somativa 2 (Semana 8), vale 10 pontos; a plataforma informa 5 tentativas e considera a maior nota.',

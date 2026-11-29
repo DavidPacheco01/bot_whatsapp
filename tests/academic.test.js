@@ -25,6 +25,8 @@ test('academic reminder is due on the Brazil calendar day before the deadline', 
   assert.equal(shouldSendAcademicReminder(assignment, new Date('2026-11-29T12:00:00Z')), true);
   assert.equal(shouldSendAcademicReminder(assignment, new Date('2026-11-28T12:00:00Z')), false);
   assert.equal(shouldSendAcademicReminder(assignment, new Date('2026-11-30T12:00:00Z')), false);
+  assert.equal(shouldSendAcademicReminder(assignment, new Date('2026-11-30T11:59:00Z'), 0), false);
+  assert.equal(shouldSendAcademicReminder(assignment, new Date('2026-11-30T12:00:00Z'), 0), true);
 });
 
 test('academic group matching handles punctuation and emoji but refuses ambiguous matches', () => {
@@ -74,4 +76,44 @@ test('academic reminder sends once and records the send in Redis', async () => {
   await scheduler.close();
 
   assert.deepEqual(sentMessages, [{ jid: '120363000000000001@g.us', text: 'Reminder text' }]);
+});
+
+test('due-day reminder sends on the morning of the deadline without reusing yesterday key', async () => {
+  const redis = new Map();
+  const sentMessages = [];
+  const assignment = {
+    id: `test-due-day-${Date.now()}`,
+    dueDate: '2026-11-30',
+    timeZone: 'America/Sao_Paulo',
+    reminders: [{ id: 'due-day', daysBefore: 0, text: 'Today is the deadline' }],
+  };
+  redis.set(`bot-zap:academic:reminder:${assignment.id}:sent`, '1');
+  const scheduler = startAcademicReminders({
+    redisUrl: 'https://redis.example',
+    redisToken: 'test-token',
+    fetchImpl: async (_url, { body }) => {
+      const args = JSON.parse(body);
+      const [operation, key, value] = args;
+      let result = 'OK';
+      if (operation === 'GET') result = redis.get(key) ?? null;
+      if (operation === 'SET') {
+        if (redis.has(key) && args.includes('NX')) result = null;
+        else redis.set(key, value);
+      }
+      return { ok: true, json: async () => ({ result }) };
+    },
+    assignments: [assignment],
+    now: () => new Date('2026-11-30T12:00:00Z'),
+    getGroupJid: async () => '120363000000000001@g.us',
+    sendMessage: async (jid, text) => sentMessages.push({ jid, text }),
+    checkIntervalMs: 60_000,
+  });
+
+  await scheduler.check();
+  await scheduler.check();
+  await scheduler.close();
+
+  assert.deepEqual(sentMessages, [{ jid: '120363000000000001@g.us', text: 'Today is the deadline' }]);
+  assert.equal(redis.has(`bot-zap:academic:reminder:${assignment.id}:sent`), true);
+  assert.equal(redis.has(`bot-zap:academic:reminder:${assignment.id}:due-day:sent`), true);
 });
