@@ -54,12 +54,24 @@ export function temMediaValida(message) {
 export function extrairContextInfo(message) {
   const content = unwrapMessage(message?.message || message);
   if (!content) return {};
-  return content.extendedTextMessage?.contextInfo ||
-    content.imageMessage?.contextInfo ||
-    content.videoMessage?.contextInfo ||
-    content.documentMessage?.contextInfo ||
-    content.contextInfo ||
-    {};
+  const contexts = [
+    content.extendedTextMessage?.contextInfo,
+    content.imageMessage?.contextInfo,
+    content.videoMessage?.contextInfo,
+    content.documentMessage?.contextInfo,
+    content.audioMessage?.contextInfo,
+    content.contextInfo,
+    content.messageContextInfo?.contextInfo,
+    content.messageContextInfo,
+  ].filter(Boolean);
+  return contexts.reduce((merged, context) => ({
+    ...context,
+    ...merged,
+    mentionedJid: [...new Set([
+      ...(Array.isArray(context.mentionedJid) ? context.mentionedJid : []),
+      ...(Array.isArray(merged.mentionedJid) ? merged.mentionedJid : []),
+    ])],
+  }), {});
 }
 
 export function obterQuoted(message) {
