@@ -256,6 +256,10 @@ export function createGroqClient({
     } catch (error) {
       if (error.status !== 429) {
         consecutivePrimaryRateLimits = 0;
+        if (error.code === 'LLM_INVALID_RESPONSE' && fallbackModel !== primaryModel) {
+          console.warn(`[llm] ${primaryModel} returned no text; trying fallback model=${fallbackModel}`);
+          return requestModel(fallbackModel, options);
+        }
         throw error;
       }
 

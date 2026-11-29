@@ -276,3 +276,17 @@ test('createGroqClient rejects a 200 response without choices as invalid', async
     return true;
   });
 });
+
+test('createGroqClient tries the fallback when the primary returns no text', async () => {
+  const requestedModels = [];
+  const client = fakeClient(async (_url, options) => {
+    const model = JSON.parse(options.body).model;
+    requestedModels.push(model);
+    return model === 'primary-model'
+      ? fakeResponse({ payload: { choices: [{ message: { content: '' } }] } })
+      : fakeResponse({ payload: { choices: [{ message: { content: 'Fallback response' } }] } });
+  });
+
+  assert.equal(await client.generate(baseOptions), 'Fallback response');
+  assert.deepEqual(requestedModels, ['primary-model', 'fallback-model']);
+});
