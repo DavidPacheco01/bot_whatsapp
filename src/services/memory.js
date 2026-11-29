@@ -1,8 +1,8 @@
 import Redis from 'ioredis';
 
 const DEFAULT_REDIS_PREFIX = 'bot-zap:persona:';
-const DEFAULT_TTL_SECONDS = 21600;
-const DEFAULT_MAX_MESSAGES = 12;
+const DEFAULT_TTL_SECONDS = 86400;
+const DEFAULT_MAX_MESSAGES = 60;
 const DEFAULT_MAX_LOCAL_CHATS = 50;
 const MAX_CONTENT_CHARS = 4000;
 const REST_TIMEOUT_MS = 5000;
@@ -29,6 +29,43 @@ function parseMessages(raw, maxMessages) {
   if (raw === null || raw === undefined || raw === '') return [];
   const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
   return sanitizeMessages(parsed, maxMessages);
+}
+
+const STOP_WORDS = new Set('a o as os um uma uns umas de do da dos das em no na nos nas para por com sem que qual como quando onde quem eu voce você ela ele isso isto aquilo me te se e ou mas meu minha seu sua sobre'.split(' '));
+
+function retrievalTerms(text) {
+  return new Set(String(text || '').toLocaleLowerCase('pt-BR')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .match(/[a-z0-9]{3,}/g)?.filter(term => !STOP_WORDS.has(term)) || []);
+}
+
+function selectHistory(messages, { query = '', maxMessages = 16, recentMessages = 12, relevantExchanges = 2 } = {}) {
+  const limit = Math.max(0, maxMessages);
+  if (limit === 0) return [];
+  if (messages.length <= recentMessages) return cloneMessages(messages.slice(-limit));
+
+  let recentStart = Math.max(0, messages.length - recentMessages);
+  if (messages[recentStart]?.role === 'assistant') recentStart += 1;
+  const recent = messages.slice(recentStart);
+  const terms = retrievalTerms(query);
+  const candidates = [];
+  for (let index = 0; index < recentStart; index += 1) {
+    if (messages[index].role !== 'user') continue;
+    let end = index + 1;
+    if (messages[end]?.role === 'assistant') end += 1;
+    const exchange = messages.slice(index, end);
+    const text = exchange.map(item => item.content).join(' ');
+    let score = 0;
+    for (const term of retrievalTerms(text)) if (terms.has(term)) score += 1;
+    if (score) candidates.push({ index, score, exchange });
+    index = end - 1;
+  }
+  const selected = candidates.sort((a, b) => b.score - a.score || b.index - a.index)
+    .slice(0, Math.max(0, relevantExchanges))
+    .sort((a, b) => a.index - b.index)
+    .flatMap(item => item.exchange);
+  const history = [...selected, ...recent];
+  return cloneMessages(history.slice(-limit));
 }
 
 function createRestTransport(redisUrl, redisToken, fetchImpl) {
@@ -168,22 +205,22 @@ export function criarMemoriaPersona({
     }
   }
 
-  async function obterHistorico(chatId) {
-    if (!remote) return cloneMessages(readLocal(chatId)?.messages || []);
+  async function obterHistorico(chatId, options = {}) {
+    if (!remote) return selectHistory(readLocal(chatId)?.messages || [], options);
     const backend = remote;
 
     try {
       const raw = await backend.command(['GET', `${redisPrefix}history:${chatId}`]);
       const current = readLocal(chatId);
-      if (current?.dirty) return cloneMessages(current.messages);
+      if (current?.dirty) return selectHistory(current.messages, options);
 
       const messages = parseMessages(raw, maxMessages);
       if (messages.length) writeLocal(chatId, messages, { dirty: false });
       else localChats.delete(chatId);
-      return cloneMessages(messages);
+      return selectHistory(messages, options);
     } catch {
       console.warn('[memory] Redis read failed; using local fallback');
-      return cloneMessages(readLocal(chatId)?.messages || []);
+      return selectHistory(readLocal(chatId)?.messages || [], options);
     }
   }
 

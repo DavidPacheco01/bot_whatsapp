@@ -96,6 +96,28 @@ test('local history caps messages and returns defensive copies', async () => {
   await memory.fechar();
 });
 
+test('history retrieval keeps the recent chat and brings back a matching older exchange', async () => {
+  const memory = criarMemoriaPersona({ maxMessages: 60 });
+  await memory.adicionarMensagem('chat-a', 'user', 'Qual o prazo da Somativa 2 de programação web?');
+  await memory.adicionarMensagem('chat-a', 'assistant', 'A entrega é amanhã às 23h59.');
+  for (let index = 0; index < 14; index += 1) {
+    await memory.adicionarMensagem('chat-a', index % 2 ? 'assistant' : 'user', `conversa casual ${index}`);
+  }
+
+  const history = await memory.obterHistorico('chat-a', {
+    query: 'qual trabalho vence amanhã, Somativa 2?',
+    maxMessages: 16,
+    recentMessages: 12,
+    relevantExchanges: 2,
+  });
+
+  assert.equal(history.length, 14);
+  assert.match(history[0].content, /Somativa 2/);
+  assert.match(history[1].content, /23h59/);
+  assert.match(history.at(-1).content, /casual 13/);
+  await memory.fechar();
+});
+
 test('REST backend uses the persona prefix and TTL for set get and delete', async () => {
   const storage = new Map();
   const calls = [];

@@ -61,7 +61,7 @@ export const config = Object.freeze({
   groqApiKey: process.env.GROQ_API_KEY?.trim() || '',
   groqModel: process.env.GROQ_MODEL?.trim() || 'openai/gpt-oss-20b',
   groqFallbackModel: process.env.GROQ_FALLBACK_MODEL?.trim() || 'openai/gpt-oss-120b',
-  personaHistoryMaxMessages: integerEnv('PERSONA_HISTORY_MAX_MESSAGES', 12, { min: 2, max: 40 }),
-  personaHistoryTtlSeconds: integerEnv('PERSONA_HISTORY_TTL_SECONDS', 21600, { min: 60, max: 604800 }),
+  personaHistoryMaxMessages: integerEnv('PERSONA_HISTORY_MAX_MESSAGES', 60, { min: 2, max: 100 }),
+  personaHistoryTtlSeconds: integerEnv('PERSONA_HISTORY_TTL_SECONDS', 86400, { min: 60, max: 604800 }),
   personaRateLimitMs: integerEnv('PERSONA_RATE_LIMIT_MS', 8000, { min: 1000, max: 60000 }),
 });
