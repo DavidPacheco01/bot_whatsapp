@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { TaskQueue } from '../src/services/taskQueue.js';
-import { criarMessageHandler } from '../src/handlers/messageHandler.js';
+import { criarMessageHandler, setFallbackMessageHandler } from '../src/handlers/messageHandler.js';
 
 function makeSock() {
   return {
@@ -110,6 +110,19 @@ test('handler sendTo registers outgoing message IDs for anti-loop protection', a
   await tick();
 
   assert.equal(calls.length, 0);
+});
+
+test('handler sendTo stores proactive text in the persona chat history', async () => {
+  const remembered = [];
+  const { handler } = handlerSetup();
+  setFallbackMessageHandler(Object.assign(async () => {}, {
+    rememberAssistantMessage: async (chatId, text) => remembered.push({ chatId, text }),
+  }));
+
+  await handler.sendTo('group@g.us', 'Reminder');
+  setFallbackMessageHandler(async () => {});
+
+  assert.deepEqual(remembered, [{ chatId: 'group@g.us', text: 'Reminder' }]);
 });
 
 test('handler executes command from imageMessage inside deviceSentMessage.message (fromMe=true)', async () => {

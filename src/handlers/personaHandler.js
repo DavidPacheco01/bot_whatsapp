@@ -37,7 +37,7 @@ export function criarPersonaHandler({
     fetchImpl,
   });
 
-  return async function onFallbackMessage(ctx) {
+  const onFallbackMessage = async function onFallbackMessage(ctx) {
     try {
       if (
         !ctx ||
@@ -73,21 +73,24 @@ export function criarPersonaHandler({
           fetchImpl,
         });
       }
-      const academicContext = academicContextFor([
-        ctx.texto,
-        ctx.metadata?.quotedText,
-      ].filter(Boolean).join('\n'));
+      const quotedText = typeof ctx.metadata?.quotedText === 'string'
+        ? ctx.metadata.quotedText.slice(0, 2500)
+        : '';
+      const userMessage = quotedText
+        ? `Mensagem atual: ${ctx.texto}\n\nMensagem citada como contexto: ${quotedText}`
+        : ctx.texto;
+      const academicContext = academicContextFor([ctx.texto, quotedText].filter(Boolean).join('\n'));
       const response = await activeLlmClient.generate({
         systemPrompt: academicContext
           ? `${SYSTEM_PROMPT}\n\n${academicContext}`
           : SYSTEM_PROMPT,
         history,
-        userMessage: ctx.texto,
+        userMessage,
         webSearch: devePesquisar(ctx.texto),
       });
 
       await ctx.reply({ text: response });
-      await personaMemory.adicionarMensagem(ctx.remetente, 'user', ctx.texto);
+      await personaMemory.adicionarMensagem(ctx.remetente, 'user', userMessage);
       await personaMemory.adicionarMensagem(ctx.remetente, 'assistant', response);
     } catch (error) {
       const reason = error?.code || error?.name || 'unknown error';
@@ -95,4 +98,11 @@ export function criarPersonaHandler({
       console.warn(`[persona] Fallback failed: ${reason}${status}`);
     }
   };
+
+  onFallbackMessage.rememberAssistantMessage = async (chatId, text) => {
+    if (typeof chatId !== 'string' || !chatId || typeof text !== 'string' || !text.trim()) return;
+    await personaMemory.adicionarMensagem(chatId, 'assistant', text);
+  };
+
+  return onFallbackMessage;
 }

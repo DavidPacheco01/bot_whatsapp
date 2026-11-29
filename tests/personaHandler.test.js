@@ -105,6 +105,20 @@ test('uses academic context when a short reply quotes the assignment reminder', 
 
   assert.match(generated.systemPrompt, /INFORMAÇÕES ACADÊMICAS CONFIRMADAS/);
   assert.match(generated.systemPrompt, /MySQL/);
+  assert.match(generated.userMessage, /Mensagem citada como contexto: Hoje vence/);
+});
+
+test('can retain a proactive assistant message in the chat history', async () => {
+  const memory = createMemoryFake();
+  const handler = criarPersonaHandler({ memory });
+
+  await handler.rememberAssistantMessage('group@g.us', 'Lembrete enviado ao grupo');
+
+  assert.deepEqual(memory.additions, [{
+    chatId: 'group@g.us',
+    role: 'assistant',
+    content: 'Lembrete enviado ao grupo',
+  }]);
 });
 
 test('cooldown is per sender, so another group participant can call Mila immediately', async () => {

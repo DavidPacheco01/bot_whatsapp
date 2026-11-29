@@ -466,7 +466,18 @@ export function criarMessageHandler({
     }
   }
 
-  handler.sendTo = (remoteJid, content) => send(remoteJid, { text: content }, null);
+  handler.sendTo = async (remoteJid, content) => {
+    const messageContent = typeof content === 'string' ? { text: content } : content;
+    const result = await send(remoteJid, messageContent, null);
+    if (typeof messageContent?.text === 'string') {
+      try {
+        await registeredFallbackMessageHandler?.rememberAssistantMessage?.(remoteJid, messageContent.text);
+      } catch {
+        console.warn('[memory] Could not retain proactive assistant message');
+      }
+    }
+    return result;
+  };
 
   handler.close = () => {
     sentMessageIds.clear();
