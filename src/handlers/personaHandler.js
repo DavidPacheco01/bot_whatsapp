@@ -2,6 +2,7 @@ import { SYSTEM_PROMPT, podeResponder } from '../persona.js';
 import { academicContextFor } from '../academic/catalog.js';
 import { createGroqClient, createNvidiaClient } from '../services/llm.js';
 import { criarMemoriaPersona } from '../services/memory.js';
+import { extractPersonaSticker, loadPersonaSticker } from '../services/personaStickers.js';
 
 export function devePesquisar(texto) {
   if (typeof texto !== 'string') return false;
@@ -66,7 +67,22 @@ export function criarPersonaHandler({
       );
       if (!permitido) return;
 
-      const history = await personaMemory.obterHistorico(ctx.remetente);
+      const quotedText = typeof ctx.metadata?.quotedText === 'string'
+        ? ctx.metadata.quotedText.slice(0, 2500)
+        : '';
+      const recentConversation = Array.isArray(ctx.metadata?.recentConversation)
+        ? ctx.metadata.recentConversation.slice(-6).map(item => {
+          const name = typeof item?.senderName === 'string' ? item.senderName.slice(0, 50) : '';
+          const text = typeof item?.text === 'string' ? item.text.slice(0, 400) : '';
+          return text ? `${name ? `${name}: ` : ''}${text}` : '';
+        }).filter(Boolean).join('\n')
+        : '';
+      const history = await personaMemory.obterHistorico(ctx.remetente, {
+        query: [ctx.texto, quotedText, recentConversation].filter(Boolean).join(' '),
+        maxMessages: 16,
+        recentMessages: 12,
+        relevantExchanges: 2,
+      });
       if (!activeLlmClient) {
         const groqClient = groqApiKey ? createGroqClient({
           apiKey: groqApiKey,
@@ -84,12 +100,18 @@ export function criarPersonaHandler({
           })
           : groqClient;
       }
-      const quotedText = typeof ctx.metadata?.quotedText === 'string'
-        ? ctx.metadata.quotedText.slice(0, 2500)
+      const senderName = typeof ctx.metadata?.senderName === 'string'
+        ? ctx.metadata.senderName.trim().slice(0, 50)
         : '';
-      const userMessage = quotedText
-        ? `Mensagem atual: ${ctx.texto}\n\nMensagem citada como contexto: ${quotedText}`
+      const currentMessage = ctx.metadata?.isGroup && senderName
+        ? `${senderName}: ${ctx.texto}`
         : ctx.texto;
+      const userMessage = recentConversation
+        ? [`Conversa recente do grupo:\n${recentConversation}`, `Mensagem atual: ${currentMessage}`,
+          quotedText ? `Mensagem citada como contexto: ${quotedText}` : ''].filter(Boolean).join('\n\n')
+        : quotedText
+          ? `Mensagem atual: ${currentMessage}\n\nMensagem citada como contexto: ${quotedText}`
+          : currentMessage;
       const academicContext = academicContextFor([ctx.texto, quotedText].filter(Boolean).join('\n'));
       const response = await activeLlmClient.generate({
         systemPrompt: academicContext
@@ -100,9 +122,14 @@ export function criarPersonaHandler({
         webSearch: devePesquisar(ctx.texto),
       });
 
-      await ctx.reply({ text: response });
+      const { text, sticker } = extractPersonaSticker(response);
+      if (text) await ctx.reply({ text });
+      if (sticker) {
+        const stickerBuffer = await loadPersonaSticker(sticker);
+        if (stickerBuffer) await ctx.reply({ sticker: stickerBuffer });
+      }
       await personaMemory.adicionarMensagem(ctx.remetente, 'user', userMessage);
-      await personaMemory.adicionarMensagem(ctx.remetente, 'assistant', response);
+      await personaMemory.adicionarMensagem(ctx.remetente, 'assistant', text || '[figurinha]');
     } catch (error) {
       const reason = error?.code || error?.name || 'unknown error';
       const status = error?.status ? ` http=${error.status}` : '';

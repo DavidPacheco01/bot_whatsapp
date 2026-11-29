@@ -13,6 +13,8 @@ const ALBUM_DEBOUNCE_MS = 1200;
 const MAX_ALBUM_CACHE = 30;
 const RATE_LIMIT_WINDOW_MS = 60 * 1000;
 const RATE_LIMIT_MAX = 30;
+const MAX_RECENT_GROUPS = 25;
+const MAX_RECENT_GROUP_MESSAGES = 12;
 
 const noopFallbackMessageHandler = async () => {};
 let registeredFallbackMessageHandler = noopFallbackMessageHandler;
@@ -106,6 +108,7 @@ export function criarMessageHandler({
   const pendingStickerAcks = new Set();
   const albums = new Map();
   const rateLimits = new Map();
+  const recentGroupMessages = new Map();
 
   function rememberBotMessageId(remoteJid, id) {
     if (!id) return;
@@ -372,6 +375,7 @@ export function criarMessageHandler({
     const quotedMessage = parser.obterQuoted(content);
     const metadata = {
       ...baseMetadata,
+      senderName: typeof message.pushName === 'string' ? message.pushName.slice(0, 50) : '',
       quotedText: quotedMessage ? parser.normalizarTexto(parser.obterTexto(quotedMessage)) : '',
       isMentionedBot: baseMetadata.isMentionedBot ||
         contextInfo.mentionedJid?.some(jid =>
@@ -381,6 +385,19 @@ export function criarMessageHandler({
         botJids.some(botJid => parser.normalizeJid(contextInfo.participant) === parser.normalizeJid(botJid)) ||
         recentBotMessageIds.has(`${remoteJid}:${contextInfo.stanzaId}`),
     };
+    if (metadata.isGroup) {
+      const recent = recentGroupMessages.get(remoteJid) || [];
+      metadata.recentConversation = recent.slice(-6);
+      const messageText = parser.normalizarTexto(parser.obterTexto(content)).slice(0, 400);
+      if (!message.key.fromMe && messageText) {
+        recentGroupMessages.delete(remoteJid);
+        recent.push({ senderName: metadata.senderName, text: messageText });
+        recentGroupMessages.set(remoteJid, recent.slice(-MAX_RECENT_GROUP_MESSAGES));
+        while (recentGroupMessages.size > MAX_RECENT_GROUPS) {
+          recentGroupMessages.delete(recentGroupMessages.keys().next().value);
+        }
+      }
+    }
     const commandInfo = parser.extrairComando(metadata.textoLimpo);
     const directMedia = parser.obterMediaDireta(content);
     const albumId = directMedia && parser.extrairAlbumId(message);
@@ -503,6 +520,7 @@ export function criarMessageHandler({
     recentBotMessageIds.clear();
     for (const album of albums.values()) clearTimeout(album.timer);
     albums.clear();
+    recentGroupMessages.clear();
   };
 
   return handler;

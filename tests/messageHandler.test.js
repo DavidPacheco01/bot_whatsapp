@@ -346,6 +346,27 @@ test('includes quoted bot text in metadata for contextual replies', async () => 
   assert.match(contexts[0].metadata.quotedText, /Somativa 2/);
 });
 
+test('attaches a small recent group conversation window when Mila is called', async () => {
+  const botJid = '5511777777777@s.whatsapp.net';
+  const contexts = [];
+  const { handler } = handlerSetup({ botJids: [botJid], onFallbackMessage: async ctx => contexts.push(ctx) });
+
+  await handler({ type: 'notify', messages: [{
+    key: { remoteJid: '120363000000000000@g.us', participant: '5511999999999@s.whatsapp.net', id: 'msg-before', fromMe: false },
+    pushName: 'Anny',
+    message: { conversation: 'A entrega do trabalho é amanhã às 23h59' },
+  }] });
+  const call = mentionMessage([botJid], null);
+  call.key.id = 'msg-after';
+  call.pushName = 'David';
+  call.message.extendedTextMessage.text = '@5511777777777 qual trabalho?';
+  await handler({ type: 'notify', messages: [call] });
+
+  assert.deepEqual(contexts[0].metadata.recentConversation, [{
+    senderName: 'Anny', text: 'A entrega do trabalho é amanhã às 23h59',
+  }]);
+});
+
 test('does not call fallback when mentioning someone who is not the bot', async () => {
   const botJid = '5511777777777@s.whatsapp.net';
   const { handler, fallbackCalls } = handlerSetup({

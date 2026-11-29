@@ -14,6 +14,7 @@ RUN npm ci --omit=dev && npm cache clean --force
 COPY --chown=user:user index.js ./
 COPY --chown=user:user commands ./commands
 COPY --chown=user:user src ./src
+COPY --chown=user:user assets ./assets
 
 USER user
 EXPOSE 7860

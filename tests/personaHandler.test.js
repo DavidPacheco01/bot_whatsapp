@@ -1,15 +1,19 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { criarPersonaHandler, devePesquisar } from '../src/handlers/personaHandler.js';
+import { extractPersonaSticker } from '../src/services/personaStickers.js';
 
 function createMemoryFake() {
   const historyCalls = [];
+  const historyOptions = [];
   const additions = [];
   return {
     historyCalls,
+    historyOptions,
     additions,
-    obterHistorico: async chatId => {
+    obterHistorico: async (chatId, options) => {
       historyCalls.push(chatId);
+      historyOptions.push(options);
       return [{ role: 'user', content: 'previous question' }];
     },
     adicionarMensagem: async (chatId, role, content) => {
@@ -63,10 +67,40 @@ test('replies when llm succeeds', async () => {
   ]);
   assert.equal(generateCalls[0].userMessage, 'current question');
   assert.equal(generateCalls[0].webSearch, false);
+  assert.deepEqual(memory.historyOptions[0], {
+    query: 'current question', maxMessages: 16, recentMessages: 12, relevantExchanges: 2,
+  });
   assert.deepEqual(memory.additions, [
     { chatId: 'chat-a', role: 'user', content: 'current question' },
     { chatId: 'chat-a', role: 'assistant', content: 'Mila response' },
   ]);
+});
+
+test('labels group speakers and sends a matching pack sticker', async () => {
+  const replies = [];
+  let generated;
+  const handler = criarPersonaHandler({
+    groqApiKey: 'test-key',
+    llmClient: { generate: async options => { generated = options; return 'Para de me provocar KKK [[sticker:shy]]'; } },
+    memory: createMemoryFake(),
+    agora: () => 1000,
+    cooldownMap: new Map(),
+  });
+
+  await handler({
+    ...createContext(replies),
+    metadata: { isGroup: true, senderName: 'Anny' },
+  });
+
+  assert.equal(generated.userMessage, 'Anny: current question');
+  assert.equal(replies.length, 2);
+  assert.deepEqual(replies[0], { text: 'Para de me provocar KKK' });
+  assert.ok(Buffer.isBuffer(replies[1].sticker));
+});
+
+test('internal sticker markers are removed before WhatsApp send', () => {
+  assert.deepEqual(extractPersonaSticker('Oi [[sticker:hello]]'), { text: 'Oi', sticker: 'hello' });
+  assert.deepEqual(extractPersonaSticker('Oi [[sticker:unknown]]'), { text: 'Oi [[sticker:unknown]]', sticker: null });
 });
 
 test('requests browser search when the message asks for a search', async () => {
@@ -132,6 +166,30 @@ test('uses academic context when a short reply quotes the assignment reminder', 
   assert.match(generated.systemPrompt, /INFORMAÇÕES ACADÊMICAS CONFIRMADAS/);
   assert.match(generated.systemPrompt, /MySQL/);
   assert.match(generated.userMessage, /Mensagem citada como contexto: Hoje vence/);
+});
+
+test('uses recent group messages to resolve a follow-up reference', async () => {
+  let generated;
+  const handler = criarPersonaHandler({
+    groqApiKey: 'test-key',
+    llmClient: { generate: async options => { generated = options; return 'É a entrega de amanhã.'; } },
+    memory: createMemoryFake(),
+    agora: () => 1000,
+    cooldownMap: new Map(),
+  });
+
+  await handler({
+    ...createContext([]),
+    texto: 'qual trabalho?',
+    metadata: {
+      isGroup: true,
+      senderName: 'David',
+      recentConversation: [{ senderName: 'Anny', text: 'A entrega do trabalho é amanhã às 23h59.' }],
+    },
+  });
+
+  assert.match(generated.userMessage, /Anny: A entrega do trabalho é amanhã às 23h59/);
+  assert.match(generated.userMessage, /David: qual trabalho\?/);
 });
 
 test('can retain a proactive assistant message in the chat history', async () => {
