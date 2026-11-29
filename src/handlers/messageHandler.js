@@ -184,6 +184,9 @@ export function criarMessageHandler({
     return {
       sock,
       remetente: message.key.remoteJid,
+      rateLimitKey: parser.normalizeJid(
+        message.key.participantAlt || metadata.senderJid || message.key.remoteJid,
+      ),
       mensagem: message,
       chave: message.key,
       args: commandInfo?.args || [],

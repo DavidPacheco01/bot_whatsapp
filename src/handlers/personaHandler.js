@@ -57,7 +57,7 @@ export function criarPersonaHandler({
 
       const { permitido } = podeResponderImpl(
         cooldownMap,
-        ctx.remetente,
+        ctx.rateLimitKey || ctx.remetente,
         agora(),
         personaRateLimitMs,
       );

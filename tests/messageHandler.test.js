@@ -204,6 +204,23 @@ test('calls fallback when mentionedJid contains an exact botJid', async () => {
   assert.deepEqual(fallbackCalls, ['oi']);
 });
 
+test('keeps group chat context separate from the per-sender cooldown key', async () => {
+  const botJid = '5511777777777@s.whatsapp.net';
+  const contexts = [];
+  const { handler } = handlerSetup({
+    botJids: [botJid],
+    onFallbackMessage: async ctx => { contexts.push(ctx); },
+  });
+  const message = mentionMessage([botJid], null);
+  message.key.participantAlt = '5511888888888:12@s.whatsapp.net';
+
+  await handler({ type: 'notify', messages: [message] });
+  await tick();
+
+  assert.equal(contexts[0].remetente, '120363000000000000@g.us');
+  assert.equal(contexts[0].rateLimitKey, '5511888888888@s.whatsapp.net');
+});
+
 test('gives the persona context when the bot is mentioned without accompanying text', async () => {
   const botJid = '5511777777777@s.whatsapp.net';
   const fallbackCalls = [];

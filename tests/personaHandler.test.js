@@ -87,6 +87,34 @@ test('requests browser search when the message asks for a search', async () => {
   assert.equal(generateCalls[0].webSearch, true);
 });
 
+test('cooldown is per sender, so another group participant can call Mila immediately', async () => {
+  let now = 1000;
+  const generateCalls = [];
+  const handler = criarPersonaHandler({
+    groqApiKey: 'test-key',
+    llmClient: {
+      generate: async options => { generateCalls.push(options); return 'Mila response'; },
+    },
+    memory: createMemoryFake(),
+    agora: () => now,
+    cooldownMap: new Map(),
+  });
+  const groupContext = rateLimitKey => ({
+    ...createContext([]),
+    remetente: 'group@g.us',
+    rateLimitKey,
+    reply: async () => {},
+  });
+
+  await handler(groupContext('sender-a@s.whatsapp.net'));
+  now += 1000;
+  await handler(groupContext('sender-b@s.whatsapp.net'));
+  now += 1000;
+  await handler(groupContext('sender-a@s.whatsapp.net'));
+
+  assert.equal(generateCalls.length, 2);
+});
+
 test('silent when GROQ_API_KEY is empty', async () => {
   const replies = [];
   const memory = createMemoryFake();
