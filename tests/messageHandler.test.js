@@ -279,6 +279,26 @@ test('calls fallback when replying to the bot via contextInfo.participant', asyn
   assert.deepEqual(fallbackCalls, ['oi']);
 });
 
+test('includes quoted bot text in metadata for contextual replies', async () => {
+  const botJid = '5511777777777@s.whatsapp.net';
+  const contexts = [];
+  const { handler } = handlerSetup({
+    botJids: [botJid],
+    onFallbackMessage: async ctx => contexts.push(ctx),
+  });
+  const message = mentionMessage(null, botJid);
+  message.message.extendedTextMessage.text = 'que trabalho?';
+  message.message.extendedTextMessage.contextInfo.quotedMessage = {
+    conversation: 'Hoje vence a Somativa 2 de Fundamentos de Programação Web às 23h59.',
+  };
+
+  await handler({ type: 'notify', messages: [message] });
+  await tick();
+
+  assert.equal(contexts[0].texto, 'que trabalho?');
+  assert.match(contexts[0].metadata.quotedText, /Somativa 2/);
+});
+
 test('does not call fallback when mentioning someone who is not the bot', async () => {
   const botJid = '5511777777777@s.whatsapp.net';
   const { handler, fallbackCalls } = handlerSetup({

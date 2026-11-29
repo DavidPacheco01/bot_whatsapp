@@ -73,7 +73,10 @@ export function criarPersonaHandler({
           fetchImpl,
         });
       }
-      const academicContext = academicContextFor(ctx.texto);
+      const academicContext = academicContextFor([
+        ctx.texto,
+        ctx.metadata?.quotedText,
+      ].filter(Boolean).join('\n'));
       const response = await activeLlmClient.generate({
         systemPrompt: academicContext
           ? `${SYSTEM_PROMPT}\n\n${academicContext}`

@@ -87,6 +87,26 @@ test('requests browser search when the message asks for a search', async () => {
   assert.equal(generateCalls[0].webSearch, true);
 });
 
+test('uses academic context when a short reply quotes the assignment reminder', async () => {
+  let generated;
+  const handler = criarPersonaHandler({
+    groqApiKey: 'test-key',
+    llmClient: { generate: async options => { generated = options; return 'É a Somativa 2.'; } },
+    memory: createMemoryFake(),
+    agora: () => 1000,
+    cooldownMap: new Map(),
+  });
+
+  await handler({
+    ...createContext([]),
+    texto: 'que trabalho?',
+    metadata: { quotedText: 'Hoje vence a Somativa 2 de Fundamentos de Programação Web às 23h59.' },
+  });
+
+  assert.match(generated.systemPrompt, /INFORMAÇÕES ACADÊMICAS CONFIRMADAS/);
+  assert.match(generated.systemPrompt, /MySQL/);
+});
+
 test('cooldown is per sender, so another group participant can call Mila immediately', async () => {
   let now = 1000;
   const generateCalls = [];

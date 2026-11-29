@@ -351,8 +351,10 @@ export function criarMessageHandler({
 
     const baseMetadata = parser.extrairMetadados(message);
     const contextInfo = parser.extrairContextInfo(message);
+    const quotedMessage = parser.obterQuoted(content);
     const metadata = {
       ...baseMetadata,
+      quotedText: quotedMessage ? parser.normalizarTexto(parser.obterTexto(quotedMessage)) : '',
       isMentionedBot: baseMetadata.isMentionedBot ||
         contextInfo.mentionedJid?.some(jid =>
           botJids.some(botJid => parser.normalizeJid(jid) === parser.normalizeJid(botJid))
