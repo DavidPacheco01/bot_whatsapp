@@ -6,6 +6,7 @@ import { withTempDirectory } from '../utils/tempFile.js';
 const MAX_DURATION_SECONDS = 10;
 const MAX_SOUND_DURATION_SECONDS = 10;
 const PROCESS_TIMEOUT_MS = 25000;
+const ANIMATED_PROCESS_TIMEOUT_MS = 18000;
 const MAX_INPUT_PIXELS = 40_000_000;
 const MAX_WEBP_BYTES = 900 * 1024;
 
@@ -14,14 +15,14 @@ const TRANSPARENT_FILTER =
   'scale=512:512:force_original_aspect_ratio=decrease:flags=lanczos,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000,format=rgba';
 // A taxa de quadros é aplicada por tentativa para ajustar fluidez ao limite de tamanho.
 const ANIMATED_FILTER =
-  'scale=512:512:force_original_aspect_ratio=decrease:flags=lanczos,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000,format=rgba';
+  'scale=512:512:force_original_aspect_ratio=decrease:flags=fast_bilinear,format=rgba';
 
 // Limite mais agressivo para WebP animado (~500 KB é o teto seguro do WhatsApp)
 const MAX_ANIMATED_WEBP_BYTES = 480 * 1024;
 
 // Filtro para conteúdo animado em 384x384 (fallback quando excede o limite de tamanho)
 const ANIMATED_FILTER_384 =
-  'scale=384:384:force_original_aspect_ratio=decrease:flags=lanczos,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000,format=rgba';
+  'scale=384:384:force_original_aspect_ratio=decrease:flags=fast_bilinear,format=rgba';
 
 function runBinary(command, args, timeoutMs = PROCESS_TIMEOUT_MS) {
   return new Promise((resolve, reject) => {
@@ -190,11 +191,9 @@ async function encodeStatic(temp, input, options) {
 async function encodeAnimated(temp, input, options) {
   const output = temp.path('sticker.webp');
   const attempts = [
-    { quality: 55, fps: 15, filter: ANIMATED_FILTER, duration: MAX_DURATION_SECONDS },
     { quality: 50, fps: 12, filter: ANIMATED_FILTER, duration: MAX_DURATION_SECONDS },
-    { quality: 50, fps: 10, filter: ANIMATED_FILTER, duration: MAX_DURATION_SECONDS },
-    { quality: 25, fps: 8,  filter: ANIMATED_FILTER, duration: MAX_DURATION_SECONDS },
-    { quality: 20, fps: 6,  filter: ANIMATED_FILTER_384, duration: MAX_DURATION_SECONDS },
+    { quality: 30, fps: 9, filter: ANIMATED_FILTER, duration: MAX_DURATION_SECONDS },
+    { quality: 20, fps: 7, filter: ANIMATED_FILTER_384, duration: MAX_DURATION_SECONDS },
   ];
 
   for (const { quality, fps, filter, duration } of attempts) {
@@ -203,8 +202,8 @@ async function encodeAnimated(temp, input, options) {
         '-an', '-sn', '-dn', '-t', String(duration),
         '-vf', `fps=${fps},${filter}`,
         '-c:v', 'libwebp', '-lossless', '0', '-q:v', String(quality),
-        '-compression_level', '6', '-loop', '0', '-preset', 'default',
-      ]));
+        '-compression_level', '4', '-loop', '0', '-preset', 'default',
+      ]), ANIMATED_PROCESS_TIMEOUT_MS);
     } catch (error) {
       if (!error.message.includes('timed out')) throw error;
       console.warn(`[media] Animated encode timed out at ${fps} fps; trying a lighter preset`);
