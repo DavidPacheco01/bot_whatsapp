@@ -8,6 +8,20 @@ test('SYSTEM_PROMPT is a non-empty string that identifies Mila', () => {
   assert.ok(SYSTEM_PROMPT.includes('Mila'));
 });
 
+test('SYSTEM_PROMPT allows firm refusals irritation and casual language', () => {
+  assert.ok(SYSTEM_PROMPT.includes('Timidez não é aceitar tudo'));
+  assert.ok(SYSTEM_PROMPT.includes('não posso ajudar com isso'));
+  assert.ok(SYSTEM_PROMPT.includes('parar de engajar'));
+  assert.ok(SYSTEM_PROMPT.includes('palavrão leve'));
+  assert.ok(SYSTEM_PROMPT.includes('deboche seco'));
+});
+
+test('SYSTEM_PROMPT keeps the cruelty boundary while allowing attitude', () => {
+  assert.ok(SYSTEM_PROMPT.includes('crueldade real, nunca'));
+  assert.ok(SYSTEM_PROMPT.includes('discurso de ódio'));
+  assert.ok(SYSTEM_PROMPT.includes('não ataca pessoas aleatoriamente'));
+});
+
 test('podeResponder allows a new sender and records the timestamp', () => {
   const cooldowns = new Map();
   assert.deepEqual(podeResponder(cooldowns, 'sender-a', 1000, 8000), { permitido: true });
