@@ -56,6 +56,7 @@ export function buildChatPayload({
   userMessage,
   maxMessages = 12,
   tokenBudget = DEFAULT_INPUT_TOKEN_BUDGET,
+  webSearch = false,
 }) {
   const cleanUserMessage = normalizeUserText(userMessage);
   const messages = [
@@ -69,13 +70,21 @@ export function buildChatPayload({
     { role: 'user', content: cleanUserMessage },
   ];
 
-  return {
+  const payload = {
     model,
     messages,
     temperature: 0.7,
-    max_tokens: MAX_OUTPUT_TOKENS,
+    max_tokens: webSearch ? 600 : MAX_OUTPUT_TOKENS,
     stream: false,
   };
+
+  if (webSearch) {
+    payload.tools = [{ type: 'browser_search' }];
+    payload.tool_choice = 'required';
+    payload.reasoning_effort = 'low';
+    payload.citation_options = 'enabled';
+  }
+  return payload;
 }
 
 function requestError(code, status = 0) {

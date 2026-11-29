@@ -162,6 +162,28 @@ test('buildChatPayload preserves system, ordered history and normalized current 
   });
 });
 
+test('buildChatPayload enables browser search only when requested', () => {
+  assert.equal(buildChatPayload({ model: 'test-model', ...baseOptions }).tools, undefined);
+  assert.deepEqual(buildChatPayload({
+    model: 'openai/gpt-oss-20b',
+    ...baseOptions,
+    webSearch: true,
+  }), {
+    model: 'openai/gpt-oss-20b',
+    messages: [
+      { role: 'system', content: 'System prompt' },
+      { role: 'user', content: 'Hello' },
+    ],
+    temperature: 0.7,
+    max_tokens: 600,
+    stream: false,
+    tools: [{ type: 'browser_search' }],
+    tool_choice: 'required',
+    reasoning_effort: 'low',
+    citation_options: 'enabled',
+  });
+});
+
 test('createGroqClient returns content from a successful response', async () => {
   let requestedModel;
   const client = fakeClient(async (_url, options) => {

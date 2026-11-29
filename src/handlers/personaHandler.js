@@ -2,6 +2,12 @@ import { SYSTEM_PROMPT, podeResponder } from '../persona.js';
 import { createGroqClient } from '../services/llm.js';
 import { criarMemoriaPersona } from '../services/memory.js';
 
+export function devePesquisar(texto) {
+  if (typeof texto !== 'string') return false;
+  return /https?:\/\/\S+/i.test(texto) ||
+    /\b(?:pesquise|pesquisar|pesquisa|procure|procurar|busque|buscar|busca)\b/i.test(texto);
+}
+
 export function criarPersonaHandler({
   groqApiKey = '',
   groqModel = 'openai/gpt-oss-20b',
@@ -70,6 +76,7 @@ export function criarPersonaHandler({
         systemPrompt: SYSTEM_PROMPT,
         history,
         userMessage: ctx.texto,
+        webSearch: devePesquisar(ctx.texto),
       });
 
       await ctx.reply({ text: response });

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { criarPersonaHandler } from '../src/handlers/personaHandler.js';
+import { criarPersonaHandler, devePesquisar } from '../src/handlers/personaHandler.js';
 
 function createMemoryFake() {
   const historyCalls = [];
@@ -27,6 +27,13 @@ function createContext(replies) {
     },
   };
 }
+
+test('devePesquisar detects explicit search requests and external URLs', () => {
+  assert.equal(devePesquisar('Mila, pesquise a previsão para amanhã'), true);
+  assert.equal(devePesquisar('busca informações sobre o jogo'), true);
+  assert.equal(devePesquisar('Analisa este link https://example.com/artigo'), true);
+  assert.equal(devePesquisar('qual é a capital da França?'), false);
+});
 
 test('replies when llm succeeds', async () => {
   const replies = [];
@@ -55,10 +62,29 @@ test('replies when llm succeeds', async () => {
     { role: 'user', content: 'previous question' },
   ]);
   assert.equal(generateCalls[0].userMessage, 'current question');
+  assert.equal(generateCalls[0].webSearch, false);
   assert.deepEqual(memory.additions, [
     { chatId: 'chat-a', role: 'user', content: 'current question' },
     { chatId: 'chat-a', role: 'assistant', content: 'Mila response' },
   ]);
+});
+
+test('requests browser search when the message asks for a search', async () => {
+  const generateCalls = [];
+  const handler = criarPersonaHandler({
+    groqApiKey: 'test-key',
+    llmClient: { generate: async options => { generateCalls.push(options); return 'Found sources'; } },
+    memory: createMemoryFake(),
+    agora: () => 1000,
+    cooldownMap: new Map(),
+  });
+
+  await handler({
+    ...createContext([]),
+    texto: 'Mila, pesquise as notícias de hoje',
+  });
+
+  assert.equal(generateCalls[0].webSearch, true);
 });
 
 test('silent when GROQ_API_KEY is empty', async () => {
