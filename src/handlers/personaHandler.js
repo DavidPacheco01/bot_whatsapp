@@ -1,4 +1,5 @@
 import { SYSTEM_PROMPT, podeResponder } from '../persona.js';
+import { academicContextFor } from '../academic/catalog.js';
 import { createGroqClient } from '../services/llm.js';
 import { criarMemoriaPersona } from '../services/memory.js';
 
@@ -72,8 +73,11 @@ export function criarPersonaHandler({
           fetchImpl,
         });
       }
+      const academicContext = academicContextFor(ctx.texto);
       const response = await activeLlmClient.generate({
-        systemPrompt: SYSTEM_PROMPT,
+        systemPrompt: academicContext
+          ? `${SYSTEM_PROMPT}\n\n${academicContext}`
+          : SYSTEM_PROMPT,
         history,
         userMessage: ctx.texto,
         webSearch: devePesquisar(ctx.texto),

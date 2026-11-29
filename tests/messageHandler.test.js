@@ -96,6 +96,22 @@ test('handler ignores append event when key.id was already sent by the bot (anti
   assert.equal(calls.length, 1);
 });
 
+test('handler sendTo registers outgoing message IDs for anti-loop protection', async () => {
+  const { handler, calls } = handlerSetup();
+
+  await handler.sendTo('5541999999999@s.whatsapp.net', '!fig');
+  await handler({
+    type: 'notify',
+    messages: [{
+      key: { remoteJid: '5541999999999@s.whatsapp.net', id: 'sent-1', fromMe: true },
+      message: { conversation: '!fig' },
+    }],
+  });
+  await tick();
+
+  assert.equal(calls.length, 0);
+});
+
 test('handler executes command from imageMessage inside deviceSentMessage.message (fromMe=true)', async () => {
   const { handler, calls } = handlerSetup();
 

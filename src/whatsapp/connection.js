@@ -13,6 +13,8 @@ import QRCode from 'qrcode';
 import { createAuthState } from '../auth/authState.js';
 import { criarMessageHandler } from '../handlers/messageHandler.js';
 import { clearPairingQr, setPairingQr } from '../state/pairingQr.js';
+import { ACADEMIC_GROUP_NAME } from '../academic/catalog.js';
+import { findAcademicGroupJid, startAcademicReminders } from '../services/academicReminders.js';
 
 const logger = pino({ level: process.env.BAILEYS_LOG_LEVEL?.trim() || 'warn' });
 const wait = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
@@ -96,6 +98,7 @@ export function startConnection({ config, comandos, fila, onStatusChange }) {
   let activeAuth = null;
   let activeLease = null;
   let activeHandler = null;
+  let activeAcademicReminders = null;
   const botJids = [];
 
   function scheduleReconnect() {
@@ -112,13 +115,18 @@ export function startConnection({ config, comandos, fila, onStatusChange }) {
 
   async function closeCurrent() {
     const handler = activeHandler;
+    const academicReminders = activeAcademicReminders;
     const auth = activeAuth;
     const lease = activeLease;
     activeHandler = null;
+    activeAcademicReminders = null;
     activeAuth = null;
     activeLease = null;
     activeSocket = null;
     handler?.close();
+    await academicReminders?.close().catch(error => {
+      console.warn(`[academic] Failed to stop reminders: ${error.code || error.name || 'error'}`);
+    });
     if (lease) await lease.release().catch(error => {
       console.error(`[connection] Failed to release WhatsApp lease: ${error.message}`);
     });
@@ -207,6 +215,36 @@ export function startConnection({ config, comandos, fila, onStatusChange }) {
             botJids.splice(0, botJids.length, ...[sock.user?.id, sock.user?.lid].filter(Boolean));
             onStatusChange('connected');
             console.log('[connection] WhatsApp connected');
+            if (!activeAcademicReminders) {
+              try {
+                let groupLookupWarningShown = false;
+                activeAcademicReminders = startAcademicReminders({
+                  redisUrl: config.redisUrl,
+                  redisToken: config.redisToken,
+                  getGroupJid: async () => {
+                    try {
+                      if (typeof sock.groupFetchAllParticipating !== 'function') return null;
+                      const groups = await sock.groupFetchAllParticipating();
+                      const jid = findAcademicGroupJid(groups, ACADEMIC_GROUP_NAME);
+                      if (!jid && !groupLookupWarningShown) {
+                        groupLookupWarningShown = true;
+                        console.warn('[academic] Target WhatsApp group not found; reminders remain pending');
+                      }
+                      return jid;
+                    } catch (error) {
+                      console.warn(`[academic] Group lookup failed: ${error.code || error.name || 'error'}`);
+                      return null;
+                    }
+                  },
+                  sendMessage: async (jid, text) => {
+                    if (!activeHandler?.sendTo) throw new Error('MESSAGE_HANDLER_UNAVAILABLE');
+                    await fila.enqueue(() => activeHandler.sendTo(jid, text));
+                  },
+                });
+              } catch (error) {
+                console.error(`[academic] Reminder scheduler unavailable: ${error.code || error.name || 'error'}`);
+              }
+            }
             return;
           }
           if (update.connection !== 'close') return;

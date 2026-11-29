@@ -464,6 +464,8 @@ export function criarMessageHandler({
     }
   }
 
+  handler.sendTo = (remoteJid, content) => send(remoteJid, { text: content }, null);
+
   handler.close = () => {
     sentMessageIds.clear();
     for (const album of albums.values()) clearTimeout(album.timer);
