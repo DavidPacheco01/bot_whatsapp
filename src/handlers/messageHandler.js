@@ -418,9 +418,9 @@ export function criarMessageHandler({
       const quotedMedia = parser.temMediaValida(quoted)
         ? quoted
         : parser.temMediaValida(cachedQuoted) ? cachedQuoted : null;
-      const mediaTarget = quotedMedia ? 'quoted' : directMedia ? 'direct' : 'none';
+      const mediaTarget = directMedia ? 'direct' : quotedMedia ? 'quoted' : 'none';
       console.log(`[command] !${commandInfo.gatilho} mediaTarget=${mediaTarget}`);
-      const target = targetFor(message, quotedMedia, content);
+      const target = targetFor(message, directMedia ? null : quotedMedia, content);
       void fila.enqueue(() => executeCommand(message, commandInfo, target, metadata));
       return;
     }
