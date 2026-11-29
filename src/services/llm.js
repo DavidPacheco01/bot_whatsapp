@@ -74,11 +74,13 @@ export function buildChatPayload({
     model,
     messages,
     temperature: 0.7,
-    max_tokens: webSearch ? 600 : MAX_OUTPUT_TOKENS,
+    max_tokens: MAX_OUTPUT_TOKENS,
     stream: false,
   };
 
   if (webSearch) {
+    delete payload.max_tokens;
+    payload.max_completion_tokens = 2048;
     payload.tools = [{ type: 'browser_search' }];
     payload.tool_choice = 'required';
     payload.reasoning_effort = 'low';
@@ -135,7 +137,8 @@ export function createGroqClient({
   async function requestModel(model, options) {
     const startedAt = Date.now();
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const requestTimeoutMs = options.webSearch ? Math.max(timeoutMs, 45000) : timeoutMs;
+    const timer = setTimeout(() => controller.abort(), requestTimeoutMs);
     timer.unref();
     let response;
     let payload;
