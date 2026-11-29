@@ -16,6 +16,43 @@ export function normalizeUserText(text) {
   return text.trim().slice(0, MAX_USER_MESSAGE_CHARS);
 }
 
+function parseMarkdownTableRow(line) {
+  return line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(cell => cell.trim());
+}
+
+export function formatWhatsAppResponse(response) {
+  const lines = String(response || '').replace(/\r\n?/g, '\n').split('\n');
+  const formatted = [];
+  for (let index = 0; index < lines.length;) {
+    if (lines[index].includes('|') && /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(lines[index + 1] || '')) {
+      const headers = parseMarkdownTableRow(lines[index]);
+      index += 2;
+      while (index < lines.length && lines[index].includes('|') && !/^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(lines[index])) {
+        const cells = parseMarkdownTableRow(lines[index]);
+        const fields = cells.map((cell, cellIndex) => cell && headers[cellIndex]
+          ? `${headers[cellIndex]}: ${cell}`
+          : cell).filter(Boolean);
+        if (fields.length) formatted.push(`• ${fields.join(' — ')}`);
+        index += 1;
+      }
+      continue;
+    }
+    formatted.push(lines[index]);
+    index += 1;
+  }
+
+  return formatted.join('\n')
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '$1: $2')
+    .replace(/[〖【]\d+†L\d+(?:-L\d+)?[〗】]/g, '')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/\*\*(.+?)\*\*/g, '*$1*')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\n[ \t]+/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 export function normalizeHistory(history, { maxMessages = 12, maxMessageChars = MAX_USER_MESSAGE_CHARS } = {}) {
   if (!Array.isArray(history)) return [];
   const normalized = [];
@@ -83,6 +120,7 @@ export function buildChatPayload({
     payload.max_completion_tokens = 2048;
     payload.tools = [{ type: 'browser_search' }];
     payload.tool_choice = 'required';
+    payload.citation_options = 'disabled';
   }
   return payload;
 }
@@ -202,7 +240,7 @@ export function createGroqClient({
       throw requestError('LLM_INVALID_RESPONSE');
     }
     console.log(`[llm] Groq response model=${model} durationMs=${Date.now() - startedAt}`);
-    return content.trim();
+    return options.webSearch ? formatWhatsAppResponse(content.trim()) : content.trim();
   }
 
   async function generate(options) {

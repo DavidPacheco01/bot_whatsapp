@@ -5,6 +5,7 @@ import {
   buildChatPayload,
   createGroqClient,
   estimateTokens,
+  formatWhatsAppResponse,
   normalizeHistory,
   normalizeUserText,
   truncateHistory,
@@ -179,7 +180,24 @@ test('buildChatPayload enables browser search only when requested', () => {
     max_completion_tokens: 2048,
     tools: [{ type: 'browser_search' }],
     tool_choice: 'required',
+    citation_options: 'disabled',
   });
+});
+
+test('formatWhatsAppResponse turns tables and markdown links into readable WhatsApp text', () => {
+  const response = [
+    '### Clima local',
+    '| Estação | Condição |',
+    '|---------|----------|',
+    '| Verão | Quente e chuvoso 【1†L10-L12】 |',
+    'Fonte: [Climate map](https://example.com/climate)',
+  ].join('\n');
+
+  assert.equal(formatWhatsAppResponse(response), [
+    'Clima local',
+    '• Estação: Verão — Condição: Quente e chuvoso',
+    'Fonte: Climate map: https://example.com/climate',
+  ].join('\n'));
 });
 
 test('createGroqClient returns content from a successful response', async () => {
