@@ -18,6 +18,9 @@ Bot modular em Node.js 20 e Baileys, com processamento externo via FFmpeg/FFprob
 | `!fig` | `!figurinha`, `!s`, `!sticker` | Cria figurinha estática ou animada de imagem, GIF ou vídeo (sem som). |
 | `!figsom` | (alias de `!fig`) | Cria figurinha animada com áudio de até 10 segundos (WebP + OGG/Opus). |
 | `!help` | — | Envia a lista de comandos disponíveis ao chat. |
+| Mila (persona) | menção ao bot, resposta ao bot | Responde conversacionalmente via Groq quando mencionada ou respondida. Sem `GROQ_API_KEY`, fica silenciosa (não envia respostas da IA). |
+
+A ativação da persona por menção (`@MILA BOT oi`) está **funcionando em produção** após correção de normalização de JIDs (commit `6cd22ce`). No entanto, a chamada à API Groq está retornando erro HTTP (`LLM_HTTP_ERROR`), impedindo a resposta da IA. O commit `5e93812` adicionou log do código de status HTTP exato para diagnóstico. A persona está parcialmente operacional: detecta menções, mas não consegue gerar respostas devido ao erro da API.
 
 A mídia pode vir com a legenda, em uma resposta ou em um álbum. Álbuns são deduplicados, limitados a 15 itens e processados sequencialmente com intervalo de 1,2 s. Vídeos são cortados em até 10 s.
 
@@ -60,8 +63,14 @@ Para `!figsom`, o áudio é extraído do vídeo (ou enviado como áudio) e empac
 | `MAX_BATCH_SIZE` | Não | `15`, teto máximo 15 |
 | `MAX_IMAGE_MB` | Não | `10` |
 | `MAX_VIDEO_MB` | Não | `15` |
+| `GROQ_API_KEY` | Não | Chave da API Groq para a persona Mila. Sem ela, a persona fica silenciosa (não envia respostas da IA). |
+| `GROQ_MODEL` | Não | `openai/gpt-oss-120b` |
+| `GROQ_FALLBACK_MODEL` | Não | `llama-3.1-8b-instant` |
+| `PERSONA_HISTORY_MAX_MESSAGES` | Não | `12` |
+| `PERSONA_HISTORY_TTL_SECONDS` | Não | `21600` (6 horas) |
+| `PERSONA_RATE_LIMIT_MS` | Não | `8000` (cooldown entre respostas por remetente) |
 
-Nunca commite `.env`, `auth_info/`, URLs com senha ou tokens.
+Nunca commite `.env`, `auth_info/`, URLs com senha ou tokens. Nunca cadastre `GROQ_API_KEY` real em variáveis expostas do repositório.
 
 ## Teste e pareamento local gravando no Upstash
 
@@ -92,7 +101,7 @@ O deploy principal é no **Render**, com build automático a cada push em `main`
    - `REDIS_URL`: URL TCP com senha ou URL REST do Upstash;
    - `REDIS_TOKEN`: somente para Upstash REST (também aceita `UPSTASH_REDIS_REST_TOKEN`);
    - `PHONE_NUMBER`: DDI + DDD + número, apenas dígitos, para o primeiro pareamento.
-4. Variáveis opcionais (com os padrões em `src/config.js`): `PACK_NAME`, `AUTHOR_NAME`, `REDIS_PREFIX`, `TASK_DELAY_MS`, `MAX_BATCH_SIZE`, `MAX_IMAGE_MB`, `MAX_VIDEO_MB`.
+4. Variáveis opcionais (com os padrões em `src/config.js`): `PACK_NAME`, `AUTHOR_NAME`, `REDIS_PREFIX`, `TASK_DELAY_MS`, `MAX_BATCH_SIZE`, `MAX_IMAGE_MB`, `MAX_VIDEO_MB`, `GROQ_API_KEY`, `GROQ_MODEL`, `GROQ_FALLBACK_MODEL`, `PERSONA_HISTORY_MAX_MESSAGES`, `PERSONA_HISTORY_TTL_SECONDS`, `PERSONA_RATE_LIMIT_MS`.
 5. Não cadastre `.env`, `auth_info/` nem tokens no repositório.
 6. Aguarde o build e confirme `https://SEU-SERVICO.onrender.com/health` → `{"status":"ok","whatsapp":"..."}`.
 
@@ -102,6 +111,8 @@ O primeiro start exibe o `PAIRING CODE:` nos logs do Render. No celular do bot, 
 
 O frontmatter YAML no início deste README declara `sdk: docker` e `app_port: 7860`, mantido como referência histórica para deploys em Hugging Face Docker Spaces.
 
-## Novos comandos e persona futura
+## Novos comandos e persona
 
-Crie `commands/nome.js` exportando `nome`, `aliases` e `run(ctx)`. O carregamento é automático. Para uma futura persona, injete `onFallbackMessage(ctx)` em `criarMessageHandler`; hoje o hook é um no-op e só é chamado para mensagens sem comando que mencionam o bot ou respondem a ele.
+Crie `commands/nome.js` exportando `nome`, `aliases` e `run(ctx)`. O carregamento é automático.
+
+A persona Mila está integrada via `src/handlers/personaHandler.js` e registrada em `index.js` pelo hook `onFallbackMessage`, chamado para mensagens sem comando que mencionam o bot ou respondem a ele. Sem `GROQ_API_KEY`, a persona fica silenciosa (apenas emite um aviso técnico nos logs). A ativação por menção está sob investigação em produção.
