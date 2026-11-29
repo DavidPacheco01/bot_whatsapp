@@ -135,3 +135,10 @@ export function ehStatusBroadcast(key) {
 export function ehMensagemPropria(key) {
   return Boolean(key?.fromMe);
 }
+
+export function normalizeJid(jid) {
+  if (!jid) return '';
+  // Remove apenas o sufixo de dispositivo (ex: :34) imediatamente antes do domínio,
+  // preservando usuário e domínio (@s.whatsapp.net ou @lid).
+  return jid.replace(/:(\d+)(?=@)/, '');
+}

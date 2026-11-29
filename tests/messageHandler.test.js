@@ -12,9 +12,10 @@ function makeSock() {
 
 const tick = () => new Promise(resolve => setTimeout(resolve, 50));
 
-function handlerSetup({ botJids = [], maxLote = 15, delayMs = 0 } = {}) {
+function handlerSetup({ botJids = [], maxLote = 15, delayMs = 0, onFallbackMessage } = {}) {
   const commands = new Map();
   const calls = [];
+  const fallbackCalls = [];
   commands.set('!fig', {
     nome: 'fig',
     run: async (ctx) => {
@@ -24,8 +25,8 @@ function handlerSetup({ botJids = [], maxLote = 15, delayMs = 0 } = {}) {
   });
   const sock = makeSock();
   const fila = new TaskQueue({ delayMs, maxBatchSize: maxLote });
-  const handler = criarMessageHandler({ sock, comandos: commands, fila, botJids, maxLote });
-  return { handler, calls, fila };
+  const handler = criarMessageHandler({ sock, comandos: commands, fila, botJids, maxLote, onFallbackMessage });
+  return { handler, calls, fila, fallbackCalls };
 }
 
 test('handler accepts append event and executes command when fromMe is true', async () => {
@@ -158,4 +159,106 @@ test('handler ignores event without message (keys=vazio) without rate limit or e
   await tick();
 
   assert.deepEqual(calls, []);
+});
+
+function mentionMessage(mentionedJid, participant) {
+  return {
+    key: { remoteJid: '5511999999999@s.whatsapp.net', id: 'msg-mention', fromMe: false },
+    message: {
+      extendedTextMessage: {
+        text: 'oi',
+        contextInfo: { mentionedJid, participant },
+      },
+    },
+  };
+}
+
+test('calls fallback when mentionedJid contains an exact botJid', async () => {
+  const botJid = '5511777777777@s.whatsapp.net';
+  const { handler, fallbackCalls } = handlerSetup({
+    botJids: [botJid],
+    onFallbackMessage: async (ctx) => { fallbackCalls.push(ctx.texto); },
+  });
+
+  await handler({ type: 'notify', messages: [mentionMessage([botJid], null)] });
+  await tick();
+
+  assert.deepEqual(fallbackCalls, ['oi']);
+});
+
+test('calls fallback when mentionedJid has device suffix matching botJid', async () => {
+  const botJid = '5511777777777@s.whatsapp.net';
+  const { handler, fallbackCalls } = handlerSetup({
+    botJids: [botJid],
+    onFallbackMessage: async (ctx) => { fallbackCalls.push(ctx.texto); },
+  });
+
+  await handler({ type: 'notify', messages: [mentionMessage([`${botJid.replace('@s.whatsapp.net', ':34@s.whatsapp.net')}`], null)] });
+  await tick();
+
+  assert.deepEqual(fallbackCalls, ['oi']);
+});
+
+test('calls fallback when replying to the bot via contextInfo.participant', async () => {
+  const botJid = '5511777777777@s.whatsapp.net';
+  const { handler, fallbackCalls } = handlerSetup({
+    botJids: [botJid],
+    onFallbackMessage: async (ctx) => { fallbackCalls.push(ctx.texto); },
+  });
+
+  await handler({ type: 'notify', messages: [mentionMessage(null, botJid)] });
+  await tick();
+
+  assert.deepEqual(fallbackCalls, ['oi']);
+});
+
+test('does not call fallback when mentioning someone who is not the bot', async () => {
+  const botJid = '5511777777777@s.whatsapp.net';
+  const { handler, fallbackCalls } = handlerSetup({
+    botJids: [botJid],
+    onFallbackMessage: async (ctx) => { fallbackCalls.push(ctx.texto); },
+  });
+
+  await handler({ type: 'notify', messages: [mentionMessage(['5511888888888@s.whatsapp.net'], null)] });
+  await tick();
+
+  assert.deepEqual(fallbackCalls, []);
+});
+
+test('does not call fallback when replying to someone who is not the bot', async () => {
+  const botJid = '5511777777777@s.whatsapp.net';
+  const { handler, fallbackCalls } = handlerSetup({
+    botJids: [botJid],
+    onFallbackMessage: async (ctx) => { fallbackCalls.push(ctx.texto); },
+  });
+
+  await handler({ type: 'notify', messages: [mentionMessage(null, '5511888888888@s.whatsapp.net')] });
+  await tick();
+
+  assert.deepEqual(fallbackCalls, []);
+});
+
+test('does not call fallback when message has no mention or reply to the bot', async () => {
+  const botJid = '5511777777777@s.whatsapp.net';
+  const { handler, fallbackCalls } = handlerSetup({
+    botJids: [botJid],
+    onFallbackMessage: async (ctx) => { fallbackCalls.push(ctx.texto); },
+  });
+
+  await handler({ type: 'notify', messages: [mentionMessage([], null)] });
+  await tick();
+
+  assert.deepEqual(fallbackCalls, []);
+});
+
+test('does not call fallback when botJids is empty', async () => {
+  const { handler, fallbackCalls } = handlerSetup({
+    botJids: [],
+    onFallbackMessage: async (ctx) => { fallbackCalls.push(ctx.texto); },
+  });
+
+  await handler({ type: 'notify', messages: [mentionMessage(['5511777777777@s.whatsapp.net'], null)] });
+  await tick();
+
+  assert.deepEqual(fallbackCalls, []);
 });

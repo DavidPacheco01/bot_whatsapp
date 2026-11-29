@@ -351,8 +351,11 @@ export function criarMessageHandler({
     const metadata = {
       ...baseMetadata,
       isMentionedBot: baseMetadata.isMentionedBot ||
-        contextInfo.mentionedJid?.some(jid => botJids.includes(jid)) || false,
-      isReplyToBot: baseMetadata.isReplyToBot || botJids.includes(contextInfo.participant),
+        contextInfo.mentionedJid?.some(jid =>
+          botJids.some(botJid => parser.normalizeJid(jid) === parser.normalizeJid(botJid))
+        ) || false,
+      isReplyToBot: baseMetadata.isReplyToBot ||
+        botJids.some(botJid => parser.normalizeJid(contextInfo.participant) === parser.normalizeJid(botJid)),
     };
     const commandInfo = parser.extrairComando(metadata.textoLimpo);
     const directMedia = parser.obterMediaDireta(content);
