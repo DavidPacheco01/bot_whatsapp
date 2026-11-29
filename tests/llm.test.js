@@ -179,8 +179,6 @@ test('buildChatPayload enables browser search only when requested', () => {
     max_completion_tokens: 2048,
     tools: [{ type: 'browser_search' }],
     tool_choice: 'required',
-    reasoning_effort: 'low',
-    citation_options: 'enabled',
   });
 });
 

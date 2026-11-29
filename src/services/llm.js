@@ -83,8 +83,6 @@ export function buildChatPayload({
     payload.max_completion_tokens = 2048;
     payload.tools = [{ type: 'browser_search' }];
     payload.tool_choice = 'required';
-    payload.reasoning_effort = 'low';
-    payload.citation_options = 'enabled';
   }
   return payload;
 }
@@ -94,6 +92,22 @@ function requestError(code, status = 0) {
   error.code = code;
   if (status) error.status = status;
   return error;
+}
+
+function safeProviderErrorMessage(message, options) {
+  if (typeof message !== 'string') return '';
+  let safe = message;
+  const requestText = [options.systemPrompt, options.userMessage, ...(options.history || []).map(item => item?.content)];
+  for (const value of requestText) {
+    if (typeof value === 'string' && value.length >= 4) safe = safe.replaceAll(value, '[redacted text]');
+  }
+  return safe
+    .replace(/https?:\/\/\S+/gi, '[redacted URL]')
+    .replace(/Bearer\s+\S+/gi, 'Bearer [redacted]')
+    .replace(/\b(?:gsk_|sk-)[a-zA-Z0-9_-]{12,}\b/gi, '[redacted key]')
+    .replace(/[a-zA-Z0-9_-]{48,}/g, '[redacted value]')
+    .replace(/\s+/g, ' ')
+    .slice(0, 240);
 }
 
 function readPositiveInteger(value) {
@@ -179,7 +193,8 @@ export function createGroqClient({
             : '';
         })
         .join('');
-      console.warn(`[llm] Groq HTTP error model=${model} status=${response.status}${diagnostic} durationMs=${Date.now() - startedAt}`);
+      const safeMessage = safeProviderErrorMessage(providerError.message, options);
+      console.warn(`[llm] Groq HTTP error model=${model} status=${response.status}${diagnostic}${safeMessage ? ` message=${safeMessage}` : ''} durationMs=${Date.now() - startedAt}`);
       throw requestError(response.status === 429 ? 'LLM_RATE_LIMIT' : 'LLM_HTTP_ERROR', response.status);
     }
     const content = payload?.choices?.[0]?.message?.content;
