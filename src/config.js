@@ -56,6 +56,8 @@ export const config = Object.freeze({
   maxBatchSize: integerEnv('MAX_BATCH_SIZE', 15, { min: 1, max: 15 }),
   maxImageBytes: integerEnv('MAX_IMAGE_MB', 10, { min: 1, max: 25 }) * 1024 * 1024,
   maxVideoBytes: integerEnv('MAX_VIDEO_MB', 15, { min: 1, max: 25 }) * 1024 * 1024,
+  nvidiaApiKey: process.env.NVIDIA_API_KEY?.trim() || '',
+  nvidiaModel: process.env.NVIDIA_MODEL?.trim() || 'nvidia/nemotron-3.5-super-vl-120b-a12b',
   groqApiKey: process.env.GROQ_API_KEY?.trim() || '',
   groqModel: process.env.GROQ_MODEL?.trim() || 'openai/gpt-oss-20b',
   groqFallbackModel: process.env.GROQ_FALLBACK_MODEL?.trim() || 'openai/gpt-oss-120b',

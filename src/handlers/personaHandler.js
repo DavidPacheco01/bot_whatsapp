@@ -1,6 +1,6 @@
 import { SYSTEM_PROMPT, podeResponder } from '../persona.js';
 import { academicContextFor } from '../academic/catalog.js';
-import { createGroqClient } from '../services/llm.js';
+import { createGroqClient, createNvidiaClient } from '../services/llm.js';
 import { criarMemoriaPersona } from '../services/memory.js';
 
 export function devePesquisar(texto) {
@@ -10,6 +10,8 @@ export function devePesquisar(texto) {
 }
 
 export function criarPersonaHandler({
+  nvidiaApiKey = '',
+  nvidiaModel = 'nvidia/nemotron-3.5-super-vl-120b-a12b',
   groqApiKey = '',
   groqModel = 'openai/gpt-oss-20b',
   groqFallbackModel = 'openai/gpt-oss-120b',
@@ -48,10 +50,10 @@ export function criarPersonaHandler({
         typeof ctx.reply !== 'function'
       ) return;
 
-      if (!groqApiKey) {
+      if (!nvidiaApiKey && !groqApiKey) {
         if (!missingKeyWarningShown) {
           missingKeyWarningShown = true;
-          console.warn('[persona] GROQ_API_KEY is not configured; persona replies are disabled');
+          console.warn('[persona] No LLM API key is configured; persona replies are disabled');
         }
         return;
       }
@@ -66,12 +68,21 @@ export function criarPersonaHandler({
 
       const history = await personaMemory.obterHistorico(ctx.remetente);
       if (!activeLlmClient) {
-        activeLlmClient = createGroqClient({
+        const groqClient = groqApiKey ? createGroqClient({
           apiKey: groqApiKey,
           primaryModel: groqModel,
           fallbackModel: groqFallbackModel,
           fetchImpl,
-        });
+        }) : null;
+        activeLlmClient = nvidiaApiKey
+          ? createNvidiaClient({
+            apiKey: nvidiaApiKey,
+            model: nvidiaModel,
+            searchClient: groqClient,
+            fallbackClient: groqClient,
+            fetchImpl,
+          })
+          : groqClient;
       }
       const quotedText = typeof ctx.metadata?.quotedText === 'string'
         ? ctx.metadata.quotedText.slice(0, 2500)

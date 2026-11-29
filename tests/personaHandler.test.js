@@ -87,6 +87,32 @@ test('requests browser search when the message asks for a search', async () => {
   assert.equal(generateCalls[0].webSearch, true);
 });
 
+test('uses NVIDIA when its key is configured, even without Groq chat credentials', async () => {
+  const replies = [];
+  let request;
+  const handler = criarPersonaHandler({
+    nvidiaApiKey: 'nvidia-test-key',
+    groqApiKey: '',
+    memory: createMemoryFake(),
+    fetchImpl: async (url, options) => {
+      request = { url, options };
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ choices: [{ message: { content: 'Resposta do Nemotron' } }] }),
+      };
+    },
+    agora: () => 1000,
+    cooldownMap: new Map(),
+  });
+
+  await handler({ ...createContext(replies), texto: 'oi' });
+
+  assert.deepEqual(replies, [{ text: 'Resposta do Nemotron' }]);
+  assert.equal(request.url, 'https://integrate.api.nvidia.com/v1/chat/completions');
+  assert.equal(request.options.headers.authorization, 'Bearer nvidia-test-key');
+});
+
 test('uses academic context when a short reply quotes the assignment reminder', async () => {
   let generated;
   const handler = criarPersonaHandler({
@@ -149,7 +175,7 @@ test('cooldown is per sender, so another group participant can call Mila immedia
   assert.equal(generateCalls.length, 2);
 });
 
-test('silent when GROQ_API_KEY is empty', async () => {
+test('silent when both NVIDIA_API_KEY and GROQ_API_KEY are empty', async () => {
   const replies = [];
   const memory = createMemoryFake();
   let generateCalls = 0;

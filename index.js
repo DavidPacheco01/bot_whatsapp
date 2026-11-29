@@ -45,6 +45,8 @@ try {
   const comandos = await carregarComandos('./commands');
   const fila = new TaskQueue({ delayMs: config.taskDelayMs, maxBatchSize: config.maxBatchSize });
   setFallbackMessageHandler(criarPersonaHandler({
+    nvidiaApiKey: config.nvidiaApiKey,
+    nvidiaModel: config.nvidiaModel,
     groqApiKey: config.groqApiKey,
     groqModel: config.groqModel,
     groqFallbackModel: config.groqFallbackModel,
