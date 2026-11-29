@@ -4,8 +4,8 @@ import { criarMemoriaPersona } from '../services/memory.js';
 
 export function criarPersonaHandler({
   groqApiKey = '',
-  groqModel = 'llama-3.3-70b-versatile',
-  groqFallbackModel = 'llama-3.1-8b-instant',
+  groqModel = 'openai/gpt-oss-120b',
+  groqFallbackModel = 'openai/gpt-oss-20b',
   personaRateLimitMs = 8000,
   redisUrl = '',
   redisToken = '',
