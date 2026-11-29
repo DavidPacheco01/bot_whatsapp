@@ -163,7 +163,7 @@ test('handler ignores event without message (keys=vazio) without rate limit or e
 
 function mentionMessage(mentionedJid, participant) {
   return {
-    key: { remoteJid: '5511999999999@s.whatsapp.net', id: 'msg-mention', fromMe: false },
+    key: { remoteJid: '120363000000000000@g.us', participant: '5511999999999@s.whatsapp.net', id: 'msg-mention', fromMe: false },
     message: {
       extendedTextMessage: {
         text: 'oi',
@@ -172,6 +172,24 @@ function mentionMessage(mentionedJid, participant) {
     },
   };
 }
+
+test('calls fallback for ordinary private messages without a bot mention', async () => {
+  const fallbackCalls = [];
+  const { handler } = handlerSetup({
+    onFallbackMessage: async (ctx) => { fallbackCalls.push(ctx.texto); },
+  });
+
+  await handler({
+    type: 'notify',
+    messages: [{
+      key: { remoteJid: '5511999999999@s.whatsapp.net', id: 'msg-private', fromMe: false },
+      message: { conversation: 'Oi Mila, tudo bem?' },
+    }],
+  });
+  await tick();
+
+  assert.deepEqual(fallbackCalls, ['Oi Mila, tudo bem?']);
+});
 
 test('calls fallback when mentionedJid contains an exact botJid', async () => {
   const botJid = '5511777777777@s.whatsapp.net';
