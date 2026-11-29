@@ -37,7 +37,7 @@ export function obterTexto(message) {
 
 export function normalizarTexto(text) {
   if (!text) return '';
-  return String(text).replace(/^(?:@\S+\s+)+/u, '').trim();
+  return String(text).replace(/^(?:@\S+\s*)+/u, '').trim();
 }
 
 export function obterMediaDireta(message) {

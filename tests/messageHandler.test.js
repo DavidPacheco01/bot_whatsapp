@@ -186,6 +186,22 @@ test('calls fallback when mentionedJid contains an exact botJid', async () => {
   assert.deepEqual(fallbackCalls, ['oi']);
 });
 
+test('gives the persona context when the bot is mentioned without accompanying text', async () => {
+  const botJid = '5511777777777@s.whatsapp.net';
+  const fallbackCalls = [];
+  const { handler } = handlerSetup({
+    botJids: [botJid],
+    onFallbackMessage: async (ctx) => { fallbackCalls.push(ctx.texto); },
+  });
+
+  const message = mentionMessage([botJid], null);
+  message.message.extendedTextMessage.text = '@5511777777777';
+  await handler({ type: 'notify', messages: [message] });
+  await tick();
+
+  assert.deepEqual(fallbackCalls, ['Você foi mencionada diretamente no grupo.']);
+});
+
 test('calls fallback when mentionedJid has device suffix matching botJid', async () => {
   const botJid = '5511777777777@s.whatsapp.net';
   const { handler, fallbackCalls } = handlerSetup({

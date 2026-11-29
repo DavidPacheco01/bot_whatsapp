@@ -23,6 +23,7 @@ test('normalizarTexto removes one or many numeric and lid mentions', () => {
   assert.equal(parser.normalizarTexto('@279594586349745 !fig'), '!fig');
   assert.equal(parser.normalizarTexto('@123456789@lid !fig'), '!fig');
   assert.equal(parser.normalizarTexto('@Bot1 @Bot2\n!fig arg'), '!fig arg');
+  assert.equal(parser.normalizarTexto('@16429088776420'), '');
   assert.equal(parser.normalizarTexto('!fig @123'), '!fig @123');
   assert.equal(parser.normalizarTexto(null), '');
 });

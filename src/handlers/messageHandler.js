@@ -403,6 +403,9 @@ export function criarMessageHandler({
 
     if (metadata.isMentionedBot || metadata.isReplyToBot) {
       const ctx = createContext(message, null, targetFor(message, null, content), metadata);
+      if (!ctx.texto && metadata.isMentionedBot) {
+        ctx.texto = 'Você foi mencionada diretamente no grupo.';
+      }
       await (onFallbackMessage || registeredFallbackMessageHandler)(ctx);
     }
   }
