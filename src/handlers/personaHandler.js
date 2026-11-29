@@ -77,7 +77,8 @@ export function criarPersonaHandler({
       await personaMemory.adicionarMensagem(ctx.remetente, 'assistant', response);
     } catch (error) {
       const reason = error?.code || error?.name || 'unknown error';
-      console.warn(`[persona] Fallback failed: ${reason}`);
+      const status = error?.status ? ` http=${error.status}` : '';
+      console.warn(`[persona] Fallback failed: ${reason}${status}`);
     }
   };
 }
