@@ -36,6 +36,7 @@ test('devePesquisar detects explicit search requests and external URLs', () => {
   assert.equal(devePesquisar('Mila, pesquise a previsão para amanhã'), true);
   assert.equal(devePesquisar('busca informações sobre o jogo'), true);
   assert.equal(devePesquisar('Analisa este link https://example.com/artigo'), true);
+  assert.equal(devePesquisar('Tem alguma dica de site com vídeos de IA de pessoas trabalhando?'), true);
   assert.equal(devePesquisar('qual é a capital da França?'), false);
 });
 

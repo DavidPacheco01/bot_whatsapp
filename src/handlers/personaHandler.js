@@ -8,7 +8,9 @@ import { parseReminderRequest } from '../services/personalReminders.js';
 export function devePesquisar(texto) {
   if (typeof texto !== 'string') return false;
   return /https?:\/\/\S+/i.test(texto) ||
-    /\b(?:pesquise|pesquisar|pesquisa|procure|procurar|busque|buscar|busca)\b/i.test(texto);
+    /\b(?:pesquise|pesquisar|pesquisa|procure|procurar|busque|buscar|busca)\b/i.test(texto) ||
+    (/\b(?:dica|indica(?:ção|coes)?|recomenda(?:ção|ções)?|sugest(?:ão|ões))\b/i.test(texto) &&
+      /\b(?:sites?|plataformas?|ferramentas?|serviços?|aplicativos?|apps?)\b/i.test(texto));
 }
 
 export function criarPersonaHandler({

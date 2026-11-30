@@ -339,6 +339,22 @@ test('calls fallback when replying to the bot via contextInfo.participant', asyn
   assert.deepEqual(fallbackCalls, ['oi']);
 });
 
+test('calls fallback for a clear Mila search request when WhatsApp omits reply metadata', async () => {
+  const fallbackCalls = [];
+  const { handler } = handlerSetup({
+    onFallbackMessage: async ctx => fallbackCalls.push(ctx.texto),
+  });
+  await handler({
+    type: 'notify',
+    messages: [{
+      key: { remoteJid: '120363000000000000@g.us', participant: '5511999999999@s.whatsapp.net', id: 'msg-search', fromMe: false },
+      message: { extendedTextMessage: { text: 'Oxi, chama o Groq pra pesquisar Mila' } },
+    }],
+  });
+  await tick();
+  assert.deepEqual(fallbackCalls, ['Oxi, chama o Groq pra pesquisar Mila']);
+});
+
 test('includes quoted bot text in metadata for contextual replies', async () => {
   const botJid = '5511777777777@s.whatsapp.net';
   const contexts = [];

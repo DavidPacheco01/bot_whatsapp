@@ -33,6 +33,12 @@ const MESSAGE_WRAPPERS = [
   'viewOnceMessageV2',
 ];
 
+function isExplicitMilaRequest(text) {
+  if (typeof text !== 'string') return false;
+  return /\bmila(?:\s+bot)?\b/i.test(text) &&
+    /\b(?:pesquise|pesquisar|pesquisa|procure|procurar|busque|buscar|busca|investigue|investigar)\b/i.test(text);
+}
+
 export function unwrapMessage(message) {
   let current = message?.message;
   const visited = new Set();
@@ -445,7 +451,7 @@ export function criarMessageHandler({
       return;
     }
 
-    if (!metadata.isGroup || metadata.isMentionedBot || metadata.isReplyToBot) {
+    if (!metadata.isGroup || metadata.isMentionedBot || metadata.isReplyToBot || isExplicitMilaRequest(textoLimpo)) {
       const ctx = createContext(message, null, targetFor(message, null, content), metadata);
       if (!ctx.texto && metadata.isMentionedBot) {
         ctx.texto = 'Você foi mencionada diretamente no grupo.';
