@@ -24,7 +24,7 @@ test('SYSTEM_PROMPT keeps the cruelty boundary while allowing attitude', () => {
 
 test('SYSTEM_PROMPT documents reminders and their conversation history', () => {
   assert.ok(SYSTEM_PROMPT.includes('Pode salvar lembretes'));
-  assert.ok(SYSTEM_PROMPT.includes('confirmação de que um lembrete foi salvo'));
+  assert.ok(SYSTEM_PROMPT.includes('Nunca diga que salvou, anotou ou agendou'));
 });
 
 test('podeResponder allows a new sender and records the timestamp', () => {

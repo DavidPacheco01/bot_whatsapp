@@ -321,6 +321,23 @@ test('saves a reminder request without calling the LLM and confirms only after p
   ]);
 });
 
+test('uses the phone JID for reminder mentions when the message sender is a LID', async () => {
+  const replies = [];
+  let scheduled;
+  const handler = criarPersonaHandler({ memory: createMemoryFake() });
+  handler.setReminderScheduler(async reminder => {
+    scheduled = reminder;
+    return { dueAt: Date.parse('2026-12-01T00:00:00-03:00') };
+  });
+  await handler({
+    ...createContext(replies),
+    texto: 'me avisa daqui 1 minuto para testar',
+    rateLimitKey: '5541999999999@s.whatsapp.net',
+    metadata: { senderJid: '12345@lid', senderName: 'David', isGroup: true },
+  });
+  assert.equal(scheduled.senderJid, '5541999999999@s.whatsapp.net');
+});
+
 test('silent when cooldown blocks', async () => {
   const replies = [];
   const memory = createMemoryFake();

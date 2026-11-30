@@ -9,7 +9,17 @@ test('parses natural language reminders and asks for missing fields', () => {
   assert.deepEqual(parseReminderRequest('Mila, me lembra em 30 minutos buscar o pacote'), {
     intent: true, delayMs: 1_800_000, details: 'buscar o pacote',
   });
+  assert.deepEqual(parseReminderRequest('Mila, dá boa tarde pra todo mundo daqui 2 minutos, por favor?'), {
+    intent: true, delayMs: 120_000, details: 'boa tarde pra todo mundo',
+  });
+  assert.deepEqual(parseReminderRequest('Daqui um minuto diga que eu estava certo'), {
+    intent: true, delayMs: 60_000, details: 'eu estava certo',
+  });
+  assert.deepEqual(parseReminderRequest('lembrete: Daniel eu estava certo daqui 1 minuto'), {
+    intent: true, delayMs: 60_000, details: 'Daniel eu estava certo',
+  });
   assert.equal(parseReminderRequest('me avisa para estudar').error, 'time');
+  assert.equal(parseReminderRequest('Você pode agendar um evento?').error, 'time');
   assert.equal(parseReminderRequest('me lembra daqui 1h').error, 'details');
   assert.equal(parseReminderRequest('me avisa daqui 31 dias estudar').error, 'range');
   assert.equal(parseReminderRequest('Mila, me ajuda com isso'), null);

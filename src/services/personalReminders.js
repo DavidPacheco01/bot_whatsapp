@@ -14,10 +14,11 @@ function parseAmount(value) {
 
 export function parseReminderRequest(text) {
   if (typeof text !== 'string') return null;
-  const intent = /\b(?:me\s+(?:avisa|avise|lembra|lembre)|(?:avisa|avise|lembra|lembre)-me)\b/i.exec(text);
-  if (!intent) return null;
-  const rest = text.slice(intent.index + intent[0].length).trim();
-  const time = /^(?:daqui\s+(?:a\s+)?|em\s+)?(\d+|uma?|dois|duas|tr[eê]s|quatro|cinco|meia)\s*(segundos?|seg|s|minutos?|mins?|min|m|horas?|hrs?|hr|h|dias?|d)\b/i.exec(rest);
+  const explicitIntent = /\b(?:me\s+(?:avisa|avise|lembra|lembre|chama|chame)|(?:avisa|avise|lembra|lembre|chama|chame)-me|lembrete|agend(?:a|e|ar))\b/i.test(text);
+  const timePattern = /(?:daqui\s+(?:a\s+)?|em\s+)?(\d+|uma?|dois|duas|tr[eê]s|quatro|cinco|meia)\s*(segundos?|seg|s|minutos?|mins?|min|m|horas?|hrs?|hr|h|dias?|d)\b/i;
+  const time = timePattern.exec(text);
+  const action = /(?:^|\s)(?:dá|da)(?=\s)|\b(?:diga|diz|mande|manda|fale|fala|dê|avisa|avise|lembre|lembra|deseje|parabenize|pergunte|pergunta)\b/i.test(text);
+  if (!explicitIntent && !(time && action)) return null;
   if (!time) return { intent: true, error: 'time' };
   const amount = time[1].toLowerCase() === 'meia' && /^h/i.test(time[2])
     ? 0.5
@@ -25,7 +26,17 @@ export function parseReminderRequest(text) {
   const unit = time[2].toLowerCase();
   const multiplier = /^s/.test(unit) ? 1000 : /^(?:m|min)/.test(unit) ? 60_000 : /^h/.test(unit) ? 3_600_000 : 86_400_000;
   const delayMs = amount * multiplier;
-  const details = rest.slice(time[0].length).replace(/^\s*(?:que|para|pra|sobre|de)\s+/i, '').trim();
+  const details = text
+    .replace(time[0], ' ')
+    .replace(/^\s*(?:@?mila\s*[, :]\s*)/i, '')
+    .replace(/^\s*(?:lembrete\s*[:,-]?\s*|me\s+(?:avisa|avise|lembra|lembre|chama|chame)\s*|(?:avisa|avise|lembra|lembre|chama|chame)-me\s*)/i, '')
+    .replace(/^\s*(?:daqui\s+(?:a\s+)?|em\s+)?/i, '')
+    .replace(/^\s*(?:diga|diz|mande|manda|fale|fala|avisa|avise|dê)\s+(?:que\s+)?/i, '')
+    .replace(/^\s*d[áa]\s+/i, '')
+    .replace(/^\s*(?:que|para|pra|sobre|de)\s+/i, '')
+    .replace(/\s*,?\s*(?:por favor|pfv)\s*[.!?]*\s*$/i, '')
+    .replace(/[.!?]+\s*$/, '')
+    .trim();
   if (delayMs < 60_000 || delayMs > MAX_REMINDER_MS) return { intent: true, error: 'range' };
   if (!details) return { intent: true, error: 'details' };
   return { intent: true, delayMs, details: details.slice(0, 500) };
@@ -52,6 +63,7 @@ export function startPersonalReminders({
       details: String(details).slice(0, 500), dueAt: now() + delayMs,
     };
     await store.command(['ZADD', QUEUE_KEY, String(reminder.dueAt), JSON.stringify(reminder)]);
+    console.info(`[personal-reminders] Scheduled id=${reminder.id} dueAt=${reminder.dueAt} mention=${String(reminder.senderJid).endsWith('@s.whatsapp.net')}`);
     return reminder;
   }
 
@@ -84,6 +96,7 @@ export function startPersonalReminders({
             ...(canMention ? { mentions: [reminder.senderJid] } : {}),
           });
           await store.command(['ZREM', QUEUE_KEY, raw]);
+          console.info(`[personal-reminders] Sent id=${reminder.id} mention=${canMention}`);
         } catch (error) {
           console.warn(`[personal-reminders] Delivery failed id=${reminder.id} reason=${error.code || error.name || 'error'}`);
         } finally {

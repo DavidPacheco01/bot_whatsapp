@@ -75,9 +75,13 @@ export function criarPersonaHandler({
         }
         let reminder;
         try {
+          const senderJid = [ctx.metadata?.senderJid, ctx.rateLimitKey]
+            .find(jid => typeof jid === 'string' && jid.endsWith('@s.whatsapp.net'))
+            || ctx.metadata?.senderJid
+            || ctx.rateLimitKey;
           reminder = await scheduleReminder({
             chatJid: ctx.remetente,
-            senderJid: ctx.metadata?.senderJid || ctx.rateLimitKey,
+            senderJid,
             senderName: ctx.metadata?.senderName,
             details: reminderRequest.details,
             delayMs: reminderRequest.delayMs,
