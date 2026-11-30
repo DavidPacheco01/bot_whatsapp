@@ -44,7 +44,7 @@ try {
   });
   const comandos = await carregarComandos('./commands');
   const fila = new TaskQueue({ delayMs: config.taskDelayMs, maxBatchSize: config.maxBatchSize });
-  setFallbackMessageHandler(criarPersonaHandler({
+  const personaHandler = criarPersonaHandler({
     nvidiaApiKey: config.nvidiaApiKey,
     nvidiaModel: config.nvidiaModel,
     groqApiKey: config.groqApiKey,
@@ -56,12 +56,14 @@ try {
     personaHistoryMaxMessages: config.personaHistoryMaxMessages,
     personaHistoryTtlSeconds: config.personaHistoryTtlSeconds,
     personaRateLimitMs: config.personaRateLimitMs,
-  }));
+  });
+  setFallbackMessageHandler(personaHandler);
   connection = startConnection({
     config,
     comandos,
     fila,
     onStatusChange: status => health.setWhatsAppStatus(status),
+    onReminderScheduler: schedule => personaHandler.setReminderScheduler(schedule),
   });
 } catch (error) {
   console.error(`[app] Fatal startup error: ${error.message}`);

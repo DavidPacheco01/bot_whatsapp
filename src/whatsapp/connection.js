@@ -15,6 +15,7 @@ import { criarMessageHandler } from '../handlers/messageHandler.js';
 import { clearPairingQr, setPairingQr } from '../state/pairingQr.js';
 import { ACADEMIC_GROUP_NAME } from '../academic/catalog.js';
 import { findAcademicGroupJid, startAcademicReminders } from '../services/academicReminders.js';
+import { startPersonalReminders } from '../services/personalReminders.js';
 
 const logger = pino({ level: process.env.BAILEYS_LOG_LEVEL?.trim() || 'warn' });
 const wait = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
@@ -90,7 +91,7 @@ async function pairSocket(sock, config) {
   console.log('========================================\n');
 }
 
-export function startConnection({ config, comandos, fila, onStatusChange }) {
+export function startConnection({ config, comandos, fila, onStatusChange, onReminderScheduler = () => {} }) {
   let stopping = false;
   let attempts = 0;
   let reconnectTimer = null;
@@ -99,6 +100,7 @@ export function startConnection({ config, comandos, fila, onStatusChange }) {
   let activeLease = null;
   let activeHandler = null;
   let activeAcademicReminders = null;
+  let activePersonalReminders = null;
   const botJids = [];
 
   function scheduleReconnect() {
@@ -116,14 +118,20 @@ export function startConnection({ config, comandos, fila, onStatusChange }) {
   async function closeCurrent() {
     const handler = activeHandler;
     const academicReminders = activeAcademicReminders;
+    const personalReminders = activePersonalReminders;
     const auth = activeAuth;
     const lease = activeLease;
     activeHandler = null;
     activeAcademicReminders = null;
+    activePersonalReminders = null;
     activeAuth = null;
     activeLease = null;
     activeSocket = null;
     handler?.close();
+    onReminderScheduler(null);
+    await personalReminders?.close().catch(error => {
+      console.warn(`[personal-reminders] Failed to stop scheduler: ${error.code || error.name || 'error'}`);
+    });
     await academicReminders?.close().catch(error => {
       console.warn(`[academic] Failed to stop reminders: ${error.code || error.name || 'error'}`);
     });
@@ -243,6 +251,21 @@ export function startConnection({ config, comandos, fila, onStatusChange }) {
                 });
               } catch (error) {
                 console.error(`[academic] Reminder scheduler unavailable: ${error.code || error.name || 'error'}`);
+              }
+            }
+            if (!activePersonalReminders) {
+              try {
+                activePersonalReminders = startPersonalReminders({
+                  redisUrl: config.redisUrl,
+                  redisToken: config.redisToken,
+                  sendMessage: async (jid, content) => {
+                    if (!activeHandler?.sendTo) throw new Error('MESSAGE_HANDLER_UNAVAILABLE');
+                    await fila.enqueue(() => activeHandler.sendTo(jid, content));
+                  },
+                });
+                onReminderScheduler(activePersonalReminders.schedule);
+              } catch (error) {
+                console.error(`[personal-reminders] Scheduler unavailable: ${error.code || error.name || 'error'}`);
               }
             }
             return;

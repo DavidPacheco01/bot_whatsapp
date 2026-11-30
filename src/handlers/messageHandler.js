@@ -15,6 +15,8 @@ const RATE_LIMIT_WINDOW_MS = 60 * 1000;
 const RATE_LIMIT_MAX = 30;
 const MAX_RECENT_GROUPS = 25;
 const MAX_RECENT_GROUP_MESSAGES = 12;
+const PROCESSED_MESSAGE_TTL_MS = 5 * 60 * 1000;
+const PROCESSED_MESSAGE_MAX = 1000;
 
 const noopFallbackMessageHandler = async () => {};
 let registeredFallbackMessageHandler = noopFallbackMessageHandler;
@@ -109,6 +111,7 @@ export function criarMessageHandler({
   const albums = new Map();
   const rateLimits = new Map();
   const recentGroupMessages = new Map();
+  const processedMessages = new Map();
 
   function rememberBotMessageId(remoteJid, id) {
     if (!id) return;
@@ -474,9 +477,16 @@ export function criarMessageHandler({
         : null,
     });
     if (event.type !== 'notify' && event.type !== 'append') return;
-    if (event.type === 'append' && (event.messages?.length || 0) > 2) return;
     for (const message of event.messages || []) {
       const upsertType = event.type;
+      const messageId = message?.key?.id && message?.key?.remoteJid
+        ? `${message.key.remoteJid}:${message.key.id}:${message.key.fromMe ? 'me' : 'other'}`
+        : null;
+      if (messageId) {
+        const processedAt = processedMessages.get(messageId);
+        if (processedAt && Date.now() - processedAt < PROCESSED_MESSAGE_TTL_MS) continue;
+        processedMessages.delete(messageId);
+      }
       const content = unwrapMessage(message);
 
       // Ignorar silenciosamente eventos sem conteúdo (recibos/pings de protocolo),
@@ -496,6 +506,12 @@ export function criarMessageHandler({
       console.log(`[upsert] type=${upsertType} fromMe=${message?.key?.fromMe} remoteJid=${message?.key?.remoteJid} alt=${message?.key?.remoteJidAlt || '-'} keys=${Object.keys(content).join(',')}`);
       try {
         await processMessage(message, content);
+        if (messageId) {
+          processedMessages.set(messageId, Date.now());
+          while (processedMessages.size > PROCESSED_MESSAGE_MAX) {
+            processedMessages.delete(processedMessages.keys().next().value);
+          }
+        }
       } catch (error) {
         console.error(`[messages] Handler error: ${error.message}`);
       }

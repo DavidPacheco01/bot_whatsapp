@@ -4,6 +4,7 @@
   "description": "Lightweight modular WhatsApp bot using Baileys and FFmpeg",
   "main": "index.js",
   "scripts": {
+    "postinstall": "node scripts/patch-libsignal-logs.js",
     "start": "node --max-old-space-size=256 index.js",
     "test": "node --test"
   },

@@ -18,9 +18,10 @@ Bot modular em Node.js 20 e Baileys, com processamento externo via FFmpeg/FFprob
 | `!fig` | `!figurinha`, `!s`, `!sticker` | Cria figurinha estática ou animada de imagem, GIF ou vídeo (sem som). |
 | `!figsom` | (alias de `!fig`) | Cria figurinha animada com áudio de até 10 segundos (WebP + OGG/Opus). |
 | `!help` | — | Envia a lista de comandos disponíveis ao chat. |
-| Mila (persona) | menção ao bot, resposta ao bot | Responde conversacionalmente via Groq quando mencionada ou respondida. Sem `GROQ_API_KEY`, fica silenciosa (não envia respostas da IA). |
+| Mila (persona) | menção ao bot, resposta ao bot | Responde quando mencionada ou respondida; falhas da IA geram uma mensagem curta em vez de silêncio. |
+| Lembretes | linguagem natural | Salva pedidos como “me avisa daqui 1h que preciso entregar a atividade” no Redis/Upstash e envia no chat original. |
 
-A ativação da persona por menção (`@MILA BOT oi`) está **funcionando em produção** após correção de normalização de JIDs (commit `6cd22ce`). No entanto, a chamada à API Groq está retornando erro HTTP (`LLM_HTTP_ERROR`), impedindo a resposta da IA. O commit `5e93812` adicionou log do código de status HTTP exato para diagnóstico. A persona está parcialmente operacional: detecta menções, mas não consegue gerar respostas devido ao erro da API.
+Lembretes pessoais aceitam intervalos de 1 minuto a 30 dias e permanecem no Redis entre reinicializações. Sem Redis/Upstash, Mila avisa que não conseguiu salvar e não confirma falsamente o agendamento.
 
 A mídia pode vir com a legenda, em uma resposta ou em um álbum. Álbuns são deduplicados, limitados a 15 itens e processados sequencialmente com intervalo de 1,2 s. Vídeos são cortados em até 10 s.
 
@@ -35,6 +36,7 @@ Para `!figsom`, o áudio é extraído do vídeo (ou enviado como áudio) e empac
 - `src/handlers/messageHandler.js`: filtros, metadados, anti-loop, álbuns, comandos e hook `onFallbackMessage`.
 - `src/services/mediaProcessor.js`: FFmpeg com argumentos sem shell, timeout de 25 s, limites de mídia e compressão progressiva.
 - `src/services/taskQueue.js`: fila sequencial global e limite de lote.
+- `src/services/personalReminders.js`: parser determinístico e fila persistente de lembretes pessoais em Redis/Upstash.
 - `src/utils/tempFile.js`: diretórios exclusivos em `os.tmpdir()` e remoção em `finally`.
 - `commands/fig.js`: comando isolado (`!fig` / `!figsom`), carregado dinamicamente.
 - `commands/help.js`: comando `!help`, carregado dinamicamente.

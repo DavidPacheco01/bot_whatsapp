@@ -3,6 +3,7 @@ import { academicContextFor } from '../academic/catalog.js';
 import { createGroqClient, createNvidiaClient } from '../services/llm.js';
 import { criarMemoriaPersona } from '../services/memory.js';
 import { extractPersonaSticker, loadPersonaSticker } from '../services/personaStickers.js';
+import { parseReminderRequest } from '../services/personalReminders.js';
 
 export function devePesquisar(texto) {
   if (typeof texto !== 'string') return false;
@@ -29,6 +30,7 @@ export function criarPersonaHandler({
   cooldownMap = new Map(),
   fetchImpl = globalThis.fetch,
 } = {}) {
+  let scheduleReminder = null;
   let activeLlmClient = llmClient;
   let missingKeyWarningShown = false;
   const personaMemory = memory || criarMemoriaPersona({
@@ -41,6 +43,8 @@ export function criarPersonaHandler({
   });
 
   const onFallbackMessage = async function onFallbackMessage(ctx) {
+    let cooldownIdentity = null;
+    let cooldownTimestamp = null;
     try {
       if (
         !ctx ||
@@ -51,18 +55,59 @@ export function criarPersonaHandler({
         typeof ctx.reply !== 'function'
       ) return;
 
+      const reminderRequest = parseReminderRequest(ctx.texto);
+      if (reminderRequest?.intent) {
+        if (reminderRequest.error === 'time') {
+          await ctx.reply({ text: 'Claro! Quando você quer que eu te lembre? Ex.: “me avisa daqui 1h para entregar a atividade”.' });
+          return;
+        }
+        if (reminderRequest.error === 'details') {
+          await ctx.reply({ text: 'O que você quer que eu te lembre?' });
+          return;
+        }
+        if (reminderRequest.error === 'range') {
+          await ctx.reply({ text: 'Consigo guardar lembretes de 1 minuto até 30 dias. Me manda o horário de novo?' });
+          return;
+        }
+        if (!scheduleReminder) {
+          await ctx.reply({ text: 'Não consigo salvar lembretes agora porque o armazenamento está indisponível. Tenta de novo daqui a pouco.' });
+          return;
+        }
+        try {
+          const reminder = await scheduleReminder({
+            chatJid: ctx.remetente,
+            senderJid: ctx.metadata?.senderJid || ctx.rateLimitKey,
+            senderName: ctx.metadata?.senderName,
+            details: reminderRequest.details,
+            delayMs: reminderRequest.delayMs,
+          });
+          const due = new Intl.DateTimeFormat('pt-BR', {
+            timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short',
+          }).format(new Date(reminder.dueAt));
+          await ctx.reply({ text: `Salvei! Te lembro ${due}: ${reminderRequest.details}` });
+        } catch (error) {
+          const reason = error?.code || error?.message || 'unknown';
+          console.warn(`[persona] Reminder save failed: ${reason}`);
+          await ctx.reply({ text: 'Não consegui salvar esse lembrete. Tenta de novo daqui a pouco.' });
+        }
+        return;
+      }
+
       if (!nvidiaApiKey && !groqApiKey) {
         if (!missingKeyWarningShown) {
           missingKeyWarningShown = true;
           console.warn('[persona] No LLM API key is configured; persona replies are disabled');
         }
+        await ctx.reply({ text: 'Tô sem acesso à IA agora. Tenta de novo daqui a pouco.' });
         return;
       }
 
+      cooldownIdentity = ctx.rateLimitKey || ctx.remetente;
+      cooldownTimestamp = agora();
       const { permitido } = podeResponderImpl(
         cooldownMap,
-        ctx.rateLimitKey || ctx.remetente,
-        agora(),
+        cooldownIdentity,
+        cooldownTimestamp,
         personaRateLimitMs,
       );
       if (!permitido) return;
@@ -134,12 +179,23 @@ export function criarPersonaHandler({
       const reason = error?.code || error?.name || 'unknown error';
       const status = error?.status ? ` http=${error.status}` : '';
       console.warn(`[persona] Fallback failed: ${reason}${status}`);
+      if (ctx?.reply) {
+        if (cooldownIdentity && cooldownMap.get(cooldownIdentity) === cooldownTimestamp) {
+          cooldownMap.delete(cooldownIdentity);
+        }
+        await ctx.reply({ text: 'Deu erro aqui e não consegui responder agora. Tenta me chamar de novo daqui a pouco.' })
+          .catch(replyError => console.warn(`[persona] Error reply failed: ${replyError?.code || replyError?.name || 'error'}`));
+      }
     }
   };
 
   onFallbackMessage.rememberAssistantMessage = async (chatId, text) => {
     if (typeof chatId !== 'string' || !chatId || typeof text !== 'string' || !text.trim()) return;
     await personaMemory.adicionarMensagem(chatId, 'assistant', text);
+  };
+
+  onFallbackMessage.setReminderScheduler = schedule => {
+    scheduleReminder = typeof schedule === 'function' ? schedule : null;
   };
 
   return onFallbackMessage;

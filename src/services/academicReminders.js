@@ -59,7 +59,7 @@ export function findAcademicGroupJid(groups, subject) {
   return matches.length === 1 ? matches[0] : null;
 }
 
-function createReminderStore({ redisUrl, redisToken, fetchImpl }) {
+export function createReminderStore({ redisUrl, redisToken, fetchImpl, scope = 'academic' }) {
   if (!redisUrl) {
     return {
       persistent: false,
@@ -100,7 +100,7 @@ function createReminderStore({ redisUrl, redisToken, fetchImpl }) {
     retryStrategy: attempts => attempts <= 3 ? attempts * 500 : null,
   });
   client.on('error', error => {
-    console.warn(`[academic] Redis reminder connection error: ${error.code || error.name || 'error'}`);
+    console.warn(`[${scope}] Redis reminder connection error: ${error.code || error.name || 'error'}`);
   });
   return {
     persistent: true,

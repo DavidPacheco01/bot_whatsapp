@@ -461,7 +461,17 @@ export function createNvidiaClient({
       }
       return formatWhatsAppResponse(message.content.trim());
     } catch (error) {
-      if (error.code === 'LLM_SEARCH_ERROR' || error.code === 'LLM_SEARCH_UNAVAILABLE') throw error;
+      if (error.code === 'LLM_SEARCH_ERROR' || error.code === 'LLM_SEARCH_UNAVAILABLE') {
+        if (fallbackClient) {
+          try {
+            const answer = await fallbackClient.generate({ ...options, webSearch: false });
+            return `Não consegui pesquisar na web agora, mas posso te responder pelo que já sei: ${answer}`;
+          } catch (fallbackError) {
+            console.warn(`[llm] Search fallback failed code=${fallbackError.code || 'unknown'}`);
+          }
+        }
+        throw error;
+      }
       if (!fallbackClient) throw error;
       console.warn(`[llm] NVIDIA request failed code=${error.code || 'unknown'}; using Groq fallback`);
       return fallbackClient.generate(options);

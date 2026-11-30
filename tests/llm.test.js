@@ -376,3 +376,20 @@ test('createNvidiaClient uses Groq as fallback when NVIDIA returns invalid outpu
   assert.equal(await client.generate(baseOptions), 'Groq fallback');
   assert.equal(fallbackCalls.length, 1);
 });
+
+test('createNvidiaClient gives an explicit non-search answer when web search fallback fails', async () => {
+  const fallbackCalls = [];
+  const client = createNvidiaClient({
+    apiKey: 'nvidia-test-key',
+    searchClient: { generate: async () => { throw Object.assign(new Error('tool rejected'), { code: 'LLM_SEARCH_ERROR' }); } },
+    fallbackClient: { generate: async options => { fallbackCalls.push(options); return 'A resposta geral.'; } },
+    fetchImpl: async () => fakeResponse({ payload: { choices: [{ message: { content: 'Buscando...' } }] } }),
+  });
+
+  assert.equal(
+    await client.generate({ ...baseOptions, webSearch: true }),
+    'Não consegui pesquisar na web agora, mas posso te responder pelo que já sei: A resposta geral.',
+  );
+  assert.equal(fallbackCalls.length, 1);
+  assert.equal(fallbackCalls[0].webSearch, false);
+});

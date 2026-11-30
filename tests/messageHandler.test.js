@@ -67,6 +67,19 @@ test('handler executes append event when fromMe is false', async () => {
   ]);
 });
 
+test('handler processes larger append batches and deduplicates repeated message IDs', async () => {
+  const { handler, calls } = handlerSetup();
+  const messages = [1, 2, 3].map(index => ({
+    key: { remoteJid: `55419999999${index}@s.whatsapp.net`, id: `batch-${index}`, fromMe: false },
+    message: { conversation: '!fig' },
+  }));
+  await handler({ type: 'append', messages });
+  await tick();
+  await handler({ type: 'notify', messages });
+  await tick();
+  assert.equal(calls.length, 3);
+});
+
 test('handler ignores append event when key.id was already sent by the bot (anti-loop)', async () => {
   const { handler, calls } = handlerSetup();
 
