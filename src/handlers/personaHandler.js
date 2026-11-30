@@ -73,23 +73,34 @@ export function criarPersonaHandler({
           await ctx.reply({ text: 'Não consigo salvar lembretes agora porque o armazenamento está indisponível. Tenta de novo daqui a pouco.' });
           return;
         }
+        let reminder;
         try {
-          const reminder = await scheduleReminder({
+          reminder = await scheduleReminder({
             chatJid: ctx.remetente,
             senderJid: ctx.metadata?.senderJid || ctx.rateLimitKey,
             senderName: ctx.metadata?.senderName,
             details: reminderRequest.details,
             delayMs: reminderRequest.delayMs,
           });
-          const due = new Intl.DateTimeFormat('pt-BR', {
-            timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short',
-          }).format(new Date(reminder.dueAt));
-          await ctx.reply({ text: `Salvei! Te lembro ${due}: ${reminderRequest.details}` });
         } catch (error) {
           const reason = error?.code || error?.message || 'unknown';
           console.warn(`[persona] Reminder save failed: ${reason}`);
           await ctx.reply({ text: 'Não consegui salvar esse lembrete. Tenta de novo daqui a pouco.' });
+          return;
         }
+        const due = new Intl.DateTimeFormat('pt-BR', {
+          timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short',
+        }).format(new Date(reminder.dueAt));
+        const confirmationText = `Salvei! Te lembro ${due}: ${reminderRequest.details}`;
+        const senderName = typeof ctx.metadata?.senderName === 'string'
+          ? ctx.metadata.senderName.trim().slice(0, 50)
+          : '';
+        const userMessage = ctx.metadata?.isGroup && senderName
+          ? `${senderName}: ${ctx.texto}`
+          : ctx.texto;
+        await personaMemory.adicionarMensagem(ctx.remetente, 'user', userMessage);
+        await personaMemory.adicionarMensagem(ctx.remetente, 'assistant', confirmationText);
+        await ctx.reply({ text: confirmationText });
         return;
       }
 

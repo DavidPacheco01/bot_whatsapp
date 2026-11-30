@@ -22,6 +22,11 @@ test('SYSTEM_PROMPT keeps the cruelty boundary while allowing attitude', () => {
   assert.ok(SYSTEM_PROMPT.includes('não ataca pessoas aleatoriamente'));
 });
 
+test('SYSTEM_PROMPT documents reminders and their conversation history', () => {
+  assert.ok(SYSTEM_PROMPT.includes('Pode salvar lembretes'));
+  assert.ok(SYSTEM_PROMPT.includes('confirmação de que um lembrete foi salvo'));
+});
+
 test('podeResponder allows a new sender and records the timestamp', () => {
   const cooldowns = new Map();
   assert.deepEqual(podeResponder(cooldowns, 'sender-a', 1000, 8000), { permitido: true });

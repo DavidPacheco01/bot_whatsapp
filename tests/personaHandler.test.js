@@ -299,7 +299,8 @@ test('reports LLM rate limit instead of staying silent', async () => {
 test('saves a reminder request without calling the LLM and confirms only after persistence', async () => {
   const replies = [];
   const scheduled = [];
-  const handler = criarPersonaHandler({ memory: createMemoryFake() });
+  const memory = createMemoryFake();
+  const handler = criarPersonaHandler({ memory });
   handler.setReminderScheduler(async reminder => {
     scheduled.push(reminder);
     return { dueAt: Date.parse('2026-12-01T00:00:00-03:00') };
@@ -307,13 +308,17 @@ test('saves a reminder request without calling the LLM and confirms only after p
   await handler({
     ...createContext(replies),
     texto: 'me avisa daqui 1h que eu preciso entregar a atividade de web',
-    metadata: { senderJid: '5541999999999@s.whatsapp.net', senderName: 'Anny' },
+    metadata: { senderJid: '5541999999999@s.whatsapp.net', senderName: 'Anny', isGroup: true },
   });
   assert.deepEqual(scheduled, [{
     chatJid: 'chat-a', senderJid: '5541999999999@s.whatsapp.net', senderName: 'Anny',
     details: 'eu preciso entregar a atividade de web', delayMs: 3_600_000,
   }]);
   assert.match(replies[0].text, /Salvei!/);
+  assert.deepEqual(memory.additions, [
+    { chatId: 'chat-a', role: 'user', content: 'Anny: me avisa daqui 1h que eu preciso entregar a atividade de web' },
+    { chatId: 'chat-a', role: 'assistant', content: replies[0].text },
+  ]);
 });
 
 test('silent when cooldown blocks', async () => {
