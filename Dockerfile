@@ -9,6 +9,7 @@ ENV NODE_ENV=production
 WORKDIR /home/user/app
 
 COPY --chown=user:user package.json package-lock.json ./
+COPY --chown=user:user scripts ./scripts
 RUN npm ci --omit=dev && npm cache clean --force
 
 COPY --chown=user:user index.js ./
