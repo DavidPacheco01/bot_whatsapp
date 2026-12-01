@@ -170,6 +170,34 @@ test('REST backend uses the persona prefix and TTL for set get and delete', asyn
   await memory.fechar();
 });
 
+test('mood state persists per sender with an expiry and is cached locally', async () => {
+  const storage = new Map();
+  const calls = [];
+  const fetchImpl = async (_url, options) => {
+    const command = JSON.parse(options.body);
+    calls.push(command);
+    if (command[0] === 'SET') storage.set(command[1], command[2]);
+    const result = command[0] === 'GET' ? storage.get(command[1]) ?? null : 'OK';
+    return { ok: true, json: async () => ({ result }) };
+  };
+  const memory = criarMemoriaPersona({
+    redisUrl: 'https://redis.example.com',
+    redisToken: 'test-token',
+    redisPrefix: 'bot-zap:persona:',
+    moodTtlSeconds: 3600,
+    fetchImpl,
+  });
+  const mood = { joy: 55, stress: 30, affection: 47, blockedUntil: 70_000, updatedAt: 10_000 };
+
+  await memory.salvarHumor('group-a@g.us', 'sender@s.whatsapp.net', mood);
+  assert.deepEqual(calls[0], [
+    'SET', 'bot-zap:persona:mood:sender%40s.whatsapp.net', JSON.stringify(mood), 'EX', '3600',
+  ]);
+  assert.deepEqual(await memory.obterHumor('group-b@g.us', 'sender@s.whatsapp.net'), mood);
+  assert.equal(calls.length, 1, 'the local cache avoids an extra Redis read');
+  await memory.fechar();
+});
+
 test('REST failures retain local history without throwing', async () => {
   const memory = criarMemoriaPersona({
     redisUrl: 'https://redis.example.com',

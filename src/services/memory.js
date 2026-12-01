@@ -4,6 +4,8 @@ const DEFAULT_REDIS_PREFIX = 'bot-zap:persona:';
 const DEFAULT_TTL_SECONDS = 86400;
 const DEFAULT_MAX_MESSAGES = 60;
 const DEFAULT_MAX_LOCAL_CHATS = 50;
+const DEFAULT_MAX_LOCAL_MOODS = 500;
+const DEFAULT_MOOD_TTL_SECONDS = 30 * 24 * 60 * 60;
 const MAX_CONTENT_CHARS = 4000;
 const REST_TIMEOUT_MS = 5000;
 
@@ -136,11 +138,14 @@ export function criarMemoriaPersona({
   ttlSeconds = DEFAULT_TTL_SECONDS,
   maxMessages = DEFAULT_MAX_MESSAGES,
   maxLocalChats = DEFAULT_MAX_LOCAL_CHATS,
+  maxLocalMoods = DEFAULT_MAX_LOCAL_MOODS,
+  moodTtlSeconds = DEFAULT_MOOD_TTL_SECONDS,
   fetchImpl = globalThis.fetch,
   agora = () => Date.now(),
   redisClient = null,
 } = {}) {
   const localChats = new Map();
+  const localMoods = new Map();
   const pendingWrites = new Map();
   const ttlMs = ttlSeconds * 1000;
   let revisionCounter = 0;
@@ -271,6 +276,62 @@ export function criarMemoriaPersona({
     });
   }
 
+  function moodKey(chatId, senderId) {
+    return `${redisPrefix}mood:${encodeURIComponent(senderId)}`;
+  }
+
+  function readLocalMood(key) {
+    const entry = localMoods.get(key);
+    if (!entry) return null;
+    if (entry.expiresAt <= agora()) {
+      localMoods.delete(key);
+      return null;
+    }
+    localMoods.delete(key);
+    localMoods.set(key, entry);
+    return entry.value;
+  }
+
+  async function obterHumor(chatId, senderId) {
+    if (typeof chatId !== 'string' || !chatId || typeof senderId !== 'string' || !senderId) return null;
+    const key = moodKey(chatId, senderId);
+    const cached = readLocalMood(key);
+    if (cached) return { ...cached };
+    if (!remote) return null;
+    try {
+      const raw = await remote.command(['GET', key]);
+      if (typeof raw !== 'string') return null;
+      const value = JSON.parse(raw);
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+      const entry = { value, expiresAt: agora() + moodTtlSeconds * 1000 };
+      localMoods.set(key, entry);
+      while (localMoods.size > Math.max(0, maxLocalMoods)) {
+        localMoods.delete(localMoods.keys().next().value);
+      }
+      return { ...value };
+    } catch {
+      console.warn('[memory] Redis mood read failed; using local fallback');
+      return null;
+    }
+  }
+
+  async function salvarHumor(chatId, senderId, value) {
+    if (typeof chatId !== 'string' || !chatId || typeof senderId !== 'string' || !senderId) return;
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('Invalid mood state');
+    const key = moodKey(chatId, senderId);
+    localMoods.delete(key);
+    localMoods.set(key, { value: { ...value }, expiresAt: agora() + moodTtlSeconds * 1000 });
+    while (localMoods.size > Math.max(0, maxLocalMoods)) {
+      localMoods.delete(localMoods.keys().next().value);
+    }
+    if (!remote) return;
+    try {
+      await remote.command(['SET', key, JSON.stringify(value), 'EX', String(moodTtlSeconds)]);
+    } catch {
+      console.warn('[memory] Redis mood write failed; local state remains available');
+    }
+  }
+
   async function fechar() {
     if (closePromise) return closePromise;
     const backend = remote;
@@ -282,5 +343,5 @@ export function criarMemoriaPersona({
     return closePromise;
   }
 
-  return { obterHistorico, adicionarMensagem, limparHistorico, fechar };
+  return { obterHistorico, adicionarMensagem, limparHistorico, obterHumor, salvarHumor, fechar };
 }

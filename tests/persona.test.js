@@ -11,8 +11,8 @@ test('SYSTEM_PROMPT is a non-empty string that identifies Mila', () => {
 test('SYSTEM_PROMPT allows firm refusals irritation and casual language', () => {
   assert.ok(SYSTEM_PROMPT.includes('Timidez não é aceitar tudo'));
   assert.ok(SYSTEM_PROMPT.includes('não posso ajudar com isso'));
-  assert.ok(SYSTEM_PROMPT.includes('parar de engajar'));
-  assert.ok(SYSTEM_PROMPT.includes('palavrão leve'));
+  assert.ok(SYSTEM_PROMPT.includes('parar de responder por um minuto'));
+  assert.ok(SYSTEM_PROMPT.includes('palavrões naturais'));
   assert.ok(SYSTEM_PROMPT.includes('deboche seco'));
 });
 

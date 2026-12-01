@@ -4,6 +4,7 @@ import { createGroqClient, createNvidiaClient } from '../services/llm.js';
 import { criarMemoriaPersona } from '../services/memory.js';
 import { extractPersonaSticker, loadPersonaSticker } from '../services/personaStickers.js';
 import { parseReminderRequest } from '../services/personalReminders.js';
+import { avaliarHumor, formatarContextoHumor, HUMOR_LOCK_MESSAGE } from '../services/personaMood.js';
 
 export function devePesquisar(texto) {
   if (typeof texto !== 'string') return false;
@@ -43,6 +44,52 @@ export function criarPersonaHandler({
     maxMessages: personaHistoryMaxMessages,
     fetchImpl,
   });
+  const moodCache = new Map();
+  const moodQueues = new Map();
+
+  async function getMood(chatId, senderId) {
+    const key = senderId;
+    if (moodCache.has(key)) {
+      const cached = moodCache.get(key);
+      moodCache.delete(key);
+      moodCache.set(key, cached);
+      return cached;
+    }
+    const loaded = typeof personaMemory.obterHumor === 'function'
+      ? await personaMemory.obterHumor(chatId, senderId).catch(() => null)
+      : null;
+    const state = loaded || null;
+    moodCache.set(key, state);
+    while (moodCache.size > 500) moodCache.delete(moodCache.keys().next().value);
+    return state;
+  }
+
+  async function saveMood(chatId, senderId, state) {
+    const key = senderId;
+    moodCache.delete(key);
+    moodCache.set(key, state);
+    while (moodCache.size > 500) moodCache.delete(moodCache.keys().next().value);
+    if (typeof personaMemory.salvarHumor === 'function') {
+      await personaMemory.salvarHumor(chatId, senderId, state).catch(() => {});
+    }
+  }
+
+  async function updateMood(chatId, senderId, text) {
+    const key = senderId;
+    const previous = moodQueues.get(key) || Promise.resolve();
+    const current = previous.catch(() => {}).then(async () => {
+      const state = await getMood(chatId, senderId);
+      const result = avaliarHumor(text, state, agora());
+      if (result.changed) await saveMood(chatId, senderId, result.state);
+      return result;
+    });
+    moodQueues.set(key, current);
+    try {
+      return await current;
+    } finally {
+      if (moodQueues.get(key) === current) moodQueues.delete(key);
+    }
+  }
 
   const onFallbackMessage = async function onFallbackMessage(ctx) {
     let cooldownIdentity = null;
@@ -56,6 +103,20 @@ export function criarPersonaHandler({
         !ctx.remetente ||
         typeof ctx.reply !== 'function'
       ) return;
+
+      const moodSender = ctx.rateLimitKey || ctx.metadata?.senderJid || ctx.remetente;
+      const moodResult = await updateMood(ctx.remetente, moodSender, ctx.texto);
+      if (moodResult.blocked) return;
+      if (moodResult.newlyBlocked) {
+        await ctx.reply({ text: HUMOR_LOCK_MESSAGE });
+        if (typeof personaMemory.adicionarMensagem === 'function') {
+          const senderName = typeof ctx.metadata?.senderName === 'string' ? ctx.metadata.senderName.trim().slice(0, 50) : '';
+          const userMessage = ctx.metadata?.isGroup && senderName ? `${senderName}: ${ctx.texto}` : ctx.texto;
+          await personaMemory.adicionarMensagem(ctx.remetente, 'user', userMessage).catch(() => {});
+          await personaMemory.adicionarMensagem(ctx.remetente, 'assistant', HUMOR_LOCK_MESSAGE).catch(() => {});
+        }
+        return;
+      }
 
       const reminderRequest = parseReminderRequest(ctx.texto);
       if (reminderRequest?.intent) {
@@ -176,9 +237,12 @@ export function criarPersonaHandler({
           : currentMessage;
       const academicContext = academicContextFor([ctx.texto, quotedText].filter(Boolean).join('\n'));
       const response = await activeLlmClient.generate({
-        systemPrompt: academicContext
-          ? `${SYSTEM_PROMPT}\n\n${academicContext}`
-          : SYSTEM_PROMPT,
+        systemPrompt: [
+          SYSTEM_PROMPT,
+          formatarContextoHumor(moodResult.state),
+          moodResult.resumed ? 'Esta pessoa já cumpriu a pausa de um minuto; retome a conversa normalmente, sem prolongar a punição.' : '',
+          academicContext,
+        ].filter(Boolean).join('\n\n'),
         history,
         userMessage,
         webSearch: devePesquisar(ctx.texto),

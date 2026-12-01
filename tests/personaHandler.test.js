@@ -7,10 +7,12 @@ function createMemoryFake() {
   const historyCalls = [];
   const historyOptions = [];
   const additions = [];
+  const moods = new Map();
   return {
     historyCalls,
     historyOptions,
     additions,
+    moods,
     obterHistorico: async (chatId, options) => {
       historyCalls.push(chatId);
       historyOptions.push(options);
@@ -19,6 +21,8 @@ function createMemoryFake() {
     adicionarMensagem: async (chatId, role, content) => {
       additions.push({ chatId, role, content });
     },
+    obterHumor: async (_chatId, senderId) => moods.get(senderId) || null,
+    salvarHumor: async (_chatId, senderId, state) => moods.set(senderId, state),
   };
 }
 
@@ -232,6 +236,46 @@ test('cooldown is per sender, so another group participant can call Mila immedia
   await handler(groupContext('sender-a@s.whatsapp.net'));
 
   assert.equal(generateCalls.length, 2);
+});
+
+test('stress pause ignores only that sender for one minute', async () => {
+  let now = 1000;
+  const replies = [];
+  const generated = [];
+  const handler = criarPersonaHandler({
+    groqApiKey: 'test-key',
+    llmClient: {
+      generate: async options => { generated.push(options); return 'Mila response'; },
+    },
+    memory: createMemoryFake(),
+    agora: () => now,
+    cooldownMap: new Map(),
+  });
+  const call = (senderId, text) => handler({
+    ...createContext(replies),
+    remetente: 'group@g.us',
+    rateLimitKey: senderId,
+    texto: text,
+    metadata: { isGroup: true, senderName: senderId },
+  });
+
+  await call('sender-a', 'Mila, vai se foder');
+  now += 8000;
+  await call('sender-a', 'Mila, vai se foder');
+  now += 8000;
+  await call('sender-a', 'Mila, vai se foder');
+  assert.equal(replies.at(-1).text, 'Tá, chega 😤 Tu me estressou de verdade. Vou ficar um minutinho sem te responder; depois a gente conversa.');
+
+  const replyCount = replies.length;
+  now += 1000;
+  await call('sender-a', 'Mila?');
+  assert.equal(replies.length, replyCount);
+  await call('sender-b', 'Oi Mila!');
+  assert.equal(generated.length, 3);
+
+  now += 60_000;
+  await call('sender-a', 'Mila, voltei');
+  assert.equal(generated.length, 4);
 });
 
 test('explains when both NVIDIA_API_KEY and GROQ_API_KEY are empty', async () => {
