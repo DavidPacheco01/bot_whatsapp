@@ -1,6 +1,9 @@
 import { normalizeJid } from '../utils/messageParser.js';
 
 export const DEFAULT_CREATOR_PHONE = '5596991480298';
+// Baileys/WhatsApp can expose the same Brazilian mobile in its legacy
+// 12-digit form (without the extra 9 inserted after the area code).
+export const DEFAULT_CREATOR_PHONE_ALIASES = ['559691480298'];
 const MUTE_INTENT = /\b(?:n[aã]o\s+(?:me\s+)?(?:responda|responde|fale|fala)\s+mais|(?:para|pare)\s+de\s+(?:responder|falar))\b/i;
 const UNMUTE_INTENT = /\b(?:volta|volte|pode\s+voltar|libera|libere|desbloqueia|desbloqueie|retoma|retome)\s+(?:a\s+)?(?:responder|falar)(?:\s+de\s+novo)?\b/i;
 const PAUSE_INTENT = /\b(?:para|pare)\s+de\s+(?:falar|responder)\b|\b(?:fica|fique)\s+(?:quieta|em\s+sil[eê]ncio)\b|\b(?:desliga|pausa)\s+(?:a\s+)?(?:fala|resposta|mila)\b/i;
@@ -13,10 +16,15 @@ function digitsFromJid(value) {
   return (address.split('@')[0] || '').replace(/\D/g, '');
 }
 
+function isCreatorPhone(digits, creatorPhoneNumber) {
+  const configured = [creatorPhoneNumber, ...DEFAULT_CREATOR_PHONE_ALIASES]
+    .map(value => String(value || '').replace(/\D/g, ''))
+    .filter(Boolean);
+  return Boolean(digits && configured.includes(digits));
+}
+
 export function isMilaCreator(senderJid, creatorPhoneNumber = DEFAULT_CREATOR_PHONE) {
-  const sender = digitsFromJid(senderJid);
-  const creator = String(creatorPhoneNumber || '').replace(/\D/g, '');
-  return Boolean(sender && creator && sender === creator);
+  return isCreatorPhone(digitsFromJid(senderJid), creatorPhoneNumber);
 }
 
 function normalizeName(value) {
@@ -26,12 +34,13 @@ function normalizeName(value) {
 function resolveTarget(text, metadata = {}, creatorPhoneNumber = DEFAULT_CREATOR_PHONE) {
   const candidates = [metadata.quotedSenderJid, ...(metadata.targetMentions || [])]
     .filter(value => typeof value === 'string' && value.trim());
-  const creatorDigits = String(creatorPhoneNumber || '').replace(/\D/g, '');
+  const creatorDigits = [creatorPhoneNumber, ...DEFAULT_CREATOR_PHONE_ALIASES]
+    .map(value => String(value || '').replace(/\D/g, ''));
   const explicitPhone = String(text || '').match(/(?:\+?\d[\d\s().-]{8,}\d)/)?.[0];
   if (explicitPhone) candidates.push(`${explicitPhone.replace(/\D/g, '')}@s.whatsapp.net`);
   const targetJid = candidates.map(normalizeJid).find(jid => {
     const digits = digitsFromJid(jid);
-    return digits && digits !== creatorDigits;
+    return digits && !creatorDigits.includes(digits);
   });
   if (targetJid) {
     const targetName = (metadata.targetNames || []).find(item => normalizeJid(item?.jid) === targetJid)?.name;
@@ -45,7 +54,9 @@ function resolveTarget(text, metadata = {}, creatorPhoneNumber = DEFAULT_CREATOR
     .filter(item => normalizeName(item?.senderName) === requestedName && typeof item?.senderJid === 'string')
     .map(item => ({ jid: normalizeJid(item.senderJid), name: String(item.senderName).slice(0, 50) }));
   const unique = [...new Map(matchingPeople.map(item => [item.jid, item])).values()];
-  return unique.length === 1 && digitsFromJid(unique[0].jid) !== creatorDigits ? unique[0] : null;
+  return unique.length === 1 && !isCreatorPhone(digitsFromJid(unique[0].jid), creatorPhoneNumber)
+    ? unique[0]
+    : null;
 }
 
 export function parseCreatorControl(text, metadata = {}, creatorPhoneNumber = DEFAULT_CREATOR_PHONE) {

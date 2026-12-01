@@ -20,6 +20,17 @@ export function devePesquisar(texto) {
       /\b(?:sites?|plataformas?|ferramentas?|serviços?|aplicativos?|apps?)\b/i.test(texto));
 }
 
+function isShortGreeting(text) {
+  const normalized = String(text || '')
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .toLocaleLowerCase('pt-BR')
+    .replace(/[!,?.]/g, ' ')
+    .trim()
+    .replace(/\s+/g, ' ');
+  return /^(?:mila )?(?:oi|ola|opa|e ai|bom dia|boa tarde|boa noite|fala)(?: mila)?$/u.test(normalized);
+}
+
 export function criarPersonaHandler({
   nvidiaApiKey = '',
   nvidiaModel = 'nvidia/nemotron-3.5-super-vl-120b-a12b',
@@ -175,6 +186,20 @@ export function criarPersonaHandler({
         }
       }
       if (controls.paused || (!creator && controls.mutedSenders.includes(moodSender))) return;
+      if (creator && isShortGreeting(ctx.texto)) {
+        const senderName = typeof ctx.metadata?.senderName === 'string'
+          ? ctx.metadata.senderName.trim().slice(0, 50)
+          : '';
+        const userMessage = ctx.metadata?.isGroup && senderName
+          ? `${senderName}: ${ctx.texto}`
+          : ctx.texto;
+        await ctx.reply({ text: 'Oii, David! 😄' });
+        if (typeof personaMemory.adicionarMensagem === 'function') {
+          await personaMemory.adicionarMensagem(ctx.remetente, 'user', userMessage).catch(() => {});
+          await personaMemory.adicionarMensagem(ctx.remetente, 'assistant', 'Oii, David! 😄').catch(() => {});
+        }
+        return;
+      }
       const moodResult = creator
         ? { state: null, resumed: false, blocked: false, newlyBlocked: false }
         : await updateMood(ctx.remetente, moodSender, ctx.texto);

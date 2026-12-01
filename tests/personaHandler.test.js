@@ -301,6 +301,30 @@ test('creator is treated respectfully and identified in the system context', asy
   assert.doesNotMatch(generated.systemPrompt, /Estado atual com esta pessoa/);
 });
 
+test('creator greeting gets a warm deterministic reply without calling the LLM', async () => {
+  const replies = [];
+  const memory = createMemoryFake();
+  let generateCalls = 0;
+  const handler = criarPersonaHandler({
+    llmClient: { generate: async () => { generateCalls += 1; return 'unreachable'; } },
+    memory,
+  });
+
+  await handler({
+    ...createContext(replies),
+    rateLimitKey: '559691480298@s.whatsapp.net',
+    texto: 'oi mila',
+    metadata: { isGroup: true, senderName: 'David Pacheco' },
+  });
+
+  assert.deepEqual(replies, [{ text: 'Oii, David! 😄' }]);
+  assert.equal(generateCalls, 0);
+  assert.deepEqual(memory.additions, [
+    { chatId: 'chat-a', role: 'user', content: 'David Pacheco: oi mila' },
+    { chatId: 'chat-a', role: 'assistant', content: 'Oii, David! 😄' },
+  ]);
+});
+
 test('creator pause is silent and blocks everyone until creator resumes', async () => {
   const replies = [];
   let generateCalls = 0;

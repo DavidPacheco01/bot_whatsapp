@@ -7,6 +7,11 @@ test('recognizes the configured creator by phone JID, including device suffixes'
   assert.equal(isMilaCreator('12345@lid'), false);
 });
 
+test('recognizes the creator when WhatsApp exposes the legacy Brazilian mobile format', () => {
+  assert.equal(isMilaCreator('559691480298@s.whatsapp.net'), true);
+  assert.equal(isMilaCreator('559691480298@lid'), true);
+});
+
 test('creator can pause and resume Mila without sending an acknowledgement for pause', () => {
   assert.deepEqual(parseCreatorControl('Mila, pare de falar'), { action: 'pause', target: null });
   assert.deepEqual(parseCreatorControl('Mila, pode voltar a falar'), { action: 'resume', target: null });
@@ -49,4 +54,10 @@ test('creator is asked to identify an ambiguous or unknown target instead of mut
   assert.deepEqual(parseCreatorControl('volta a responder Anny'), {
     action: 'target_required', target: null,
   });
+});
+
+test('legacy creator alias is never treated as a mute target', () => {
+  assert.deepEqual(parseCreatorControl('não responda mais', {
+    targetMentions: ['559691480298@lid'],
+  }), { action: 'pause', target: null });
 });
