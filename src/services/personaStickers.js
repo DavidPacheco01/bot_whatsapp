@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 
 const STICKERS = Object.freeze({
   happy: '01_feliz.webp',
@@ -21,6 +22,7 @@ const STICKERS = Object.freeze({
   hiding: '18_escondida_2.webp',
 });
 const cache = new Map();
+let personaStickerHashesPromise = null;
 const markerPattern = new RegExp(`\\[\\[sticker:(${Object.keys(STICKERS).join('|')})\\]\\]`, 'i');
 const allMarkersPattern = new RegExp(`\\[\\[sticker:(?:${Object.keys(STICKERS).join('|')})\\]\\]`, 'ig');
 
@@ -41,4 +43,19 @@ export async function loadPersonaSticker(name) {
     cache.set(name, readFile(url).catch(() => null));
   }
   return cache.get(name);
+}
+
+export async function isMilaStickerMessage(message) {
+  const sticker = message?.stickerMessage;
+  const rawHash = sticker?.fileSha256;
+  if (!rawHash) return false;
+  const hash = typeof rawHash === 'string' ? rawHash : Buffer.from(rawHash).toString('base64');
+  if (!personaStickerHashesPromise) {
+    personaStickerHashesPromise = Promise.all(Object.values(STICKERS).map(async filename => {
+      const url = new URL(`../../assets/stickers/${filename}`, import.meta.url);
+      const bytes = await readFile(url);
+      return createHash('sha256').update(bytes).digest('base64');
+    })).then(hashes => new Set(hashes)).catch(() => new Set());
+  }
+  return (await personaStickerHashesPromise).has(hash);
 }

@@ -6,6 +6,7 @@ import { taskQueue } from '../services/taskQueue.js';
 import * as parser from '../utils/messageParser.js';
 import { setLastUpsert } from '../state/lastUpsert.js';
 import { createSoundStickerMessage } from '../whatsapp/soundSticker.js';
+import { isMilaStickerMessage } from '../services/personaStickers.js';
 
 const SENT_ID_TTL_MS = 60000;
 const ALBUM_TTL_MS = 30000;
@@ -383,6 +384,9 @@ export function criarMessageHandler({
     const baseMetadata = parser.extrairMetadados(message);
     const contextInfo = parser.extrairContextInfo(message);
     const quotedMessage = parser.obterQuoted(content);
+    const quotedPersonaSticker = quotedMessage?.stickerMessage
+      ? await isMilaStickerMessage(quotedMessage)
+      : false;
     const metadata = {
       ...baseMetadata,
       senderName: typeof message.pushName === 'string' ? message.pushName.slice(0, 50) : '',
@@ -399,6 +403,7 @@ export function criarMessageHandler({
         ) || false,
       isReplyToBot: baseMetadata.isReplyToBot ||
         botJids.some(botJid => parser.normalizeJid(contextInfo.participant) === parser.normalizeJid(botJid)) ||
+        quotedPersonaSticker ||
         recentBotMessageIds.has(`${remoteJid}:${contextInfo.stanzaId}`),
     };
     if (metadata.isGroup) {

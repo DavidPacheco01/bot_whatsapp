@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { TaskQueue } from '../src/services/taskQueue.js';
 import { criarMessageHandler, setFallbackMessageHandler } from '../src/handlers/messageHandler.js';
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 
 function makeSock() {
   return {
@@ -170,6 +172,38 @@ test('recognizes replies to its recent outgoing message by quoted stanza ID', as
   assert.equal(contexts[0].texto, 'que trabalho?');
   assert.equal(contexts[0].metadata.isReplyToBot, true);
   assert.equal(contexts[0].metadata.quotedText, 'Assignment reminder');
+});
+
+test('recognizes replies to a Mila persona sticker even when the creator sent it', async () => {
+  const sticker = await readFile(new URL('../assets/stickers/17_peek.webp', import.meta.url));
+  const stickerHash = createHash('sha256').update(sticker).digest();
+  const contexts = [];
+  const { handler } = handlerSetup({ onFallbackMessage: async ctx => contexts.push(ctx) });
+
+  await handler({
+    type: 'notify',
+    messages: [{
+      key: {
+        remoteJid: '120363000000000000@g.us',
+        participant: '5511999999999@s.whatsapp.net',
+        id: 'reply-to-mila-sticker',
+        fromMe: false,
+      },
+      message: {
+        extendedTextMessage: {
+          text: 'E aí, tava com raiva?',
+          contextInfo: {
+            stanzaId: 'creator-sent-mila-sticker',
+            participant: '559691480298@lid',
+            quotedMessage: { stickerMessage: { fileSha256: stickerHash } },
+          },
+        },
+      },
+    }],
+  });
+
+  assert.equal(contexts.length, 1);
+  assert.equal(contexts[0].metadata.isReplyToBot, true);
 });
 
 test('handler executes command from imageMessage inside deviceSentMessage.message (fromMe=true)', async () => {
