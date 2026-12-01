@@ -360,6 +360,24 @@ test('calls fallback when mentionedJid has device suffix matching botJid', async
   assert.deepEqual(fallbackCalls, ['oi']);
 });
 
+test('matches a Brazilian bot mention when WhatsApp sends its legacy number without the ninth digit', async () => {
+  const botJid = '5541985036672@s.whatsapp.net';
+  const { handler, fallbackCalls } = handlerSetup({
+    botJids: [botJid],
+    onFallbackMessage: async ctx => fallbackCalls.push(ctx.texto),
+  });
+
+  const message = mentionMessage(['554185036672@s.whatsapp.net'], null);
+  message.message.extendedTextMessage.text = '@554185036672 bom dia amor';
+  await handler({
+    type: 'notify',
+    messages: [message],
+  });
+  await tick();
+
+  assert.deepEqual(fallbackCalls, ['bom dia amor']);
+});
+
 test('calls fallback when replying to the bot via contextInfo.participant', async () => {
   const botJid = '5511777777777@s.whatsapp.net';
   const { handler, fallbackCalls } = handlerSetup({

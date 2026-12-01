@@ -40,6 +40,22 @@ function isExplicitMilaRequest(text) {
     /\b(?:pesquise|pesquisar|pesquisa|procure|procurar|busque|buscar|busca|investigue|investigar)\b/i.test(text);
 }
 
+function jidComparisonForms(jid) {
+  const normalized = parser.normalizeJid(jid);
+  const forms = new Set(normalized ? [normalized] : []);
+  if (!normalized.endsWith('@s.whatsapp.net')) return forms;
+  const digits = normalized.slice(0, -'@s.whatsapp.net'.length).replace(/\D/g, '');
+  if (!digits.startsWith('55')) return forms;
+  if (digits.length === 12) forms.add(`${digits.slice(0, 4)}9${digits.slice(4)}@s.whatsapp.net`);
+  if (digits.length === 13 && digits[4] === '9') forms.add(`${digits.slice(0, 4)}${digits.slice(5)}@s.whatsapp.net`);
+  return forms;
+}
+
+function sameJid(left, right) {
+  const leftForms = jidComparisonForms(left);
+  return [...jidComparisonForms(right)].some(form => leftForms.has(form));
+}
+
 export function unwrapMessage(message) {
   let current = message?.message;
   const visited = new Set();
@@ -391,21 +407,26 @@ export function criarMessageHandler({
       ...baseMetadata,
       senderName: typeof message.pushName === 'string' ? message.pushName.slice(0, 50) : '',
       quotedText: quotedMessage ? parser.normalizarTexto(parser.obterTexto(quotedMessage)) : '',
-      quotedSenderJid: contextInfo.participant && !botJids.some(jid => parser.normalizeJid(jid) === parser.normalizeJid(contextInfo.participant))
+      quotedSenderJid: contextInfo.participant && !botJids.some(jid => sameJid(jid, contextInfo.participantAlt || contextInfo.participant))
         ? parser.normalizeJid(contextInfo.participantAlt || contextInfo.participant)
         : '',
       targetMentions: (contextInfo.mentionedJid || [])
-        .filter(jid => !botJids.some(botJid => parser.normalizeJid(botJid) === parser.normalizeJid(jid)))
+        .filter(jid => !botJids.some(botJid => sameJid(botJid, jid)))
         .map(parser.normalizeJid),
       isMentionedBot: baseMetadata.isMentionedBot ||
         contextInfo.mentionedJid?.some(jid =>
-          botJids.some(botJid => parser.normalizeJid(jid) === parser.normalizeJid(botJid))
+          botJids.some(botJid => sameJid(jid, botJid))
         ) || false,
       isReplyToBot: baseMetadata.isReplyToBot ||
-        botJids.some(botJid => parser.normalizeJid(contextInfo.participant) === parser.normalizeJid(botJid)) ||
+        [contextInfo.participantAlt, contextInfo.participant].some(participant =>
+          participant && botJids.some(botJid => sameJid(participant, botJid))
+        ) ||
         quotedPersonaSticker ||
         recentBotMessageIds.has(`${remoteJid}:${contextInfo.stanzaId}`),
     };
+    if (metadata.isGroup && contextInfo.mentionedJid?.length) {
+      console.log(`[msg] group mention count=${contextInfo.mentionedJid.length} matchedMila=${metadata.isMentionedBot}`);
+    }
     if (metadata.isGroup) {
       const recent = recentGroupMessages.get(remoteJid) || [];
       metadata.recentConversation = recent.slice(-6);
