@@ -198,6 +198,42 @@ test('mood state persists per sender with an expiry and is cached locally', asyn
   await memory.fechar();
 });
 
+test('creator pause and muted senders persist in Redis without expiring', async () => {
+  const storage = new Map();
+  const calls = [];
+  const fetchImpl = async (_url, options) => {
+    const command = JSON.parse(options.body);
+    calls.push(command);
+    if (command[0] === 'SET') storage.set(command[1], command[2]);
+    const result = command[0] === 'GET' ? storage.get(command[1]) ?? null : 'OK';
+    return { ok: true, json: async () => ({ result }) };
+  };
+  const createMemory = () => criarMemoriaPersona({
+    redisUrl: 'https://redis.example.com', redisToken: 'test-token',
+    redisPrefix: 'bot-zap:persona:', fetchImpl,
+  });
+  const memory = createMemory();
+  const controls = {
+    paused: true,
+    mutedSenders: ['5511999999999:7@s.whatsapp.net'],
+    updatedAt: 1234,
+  };
+  assert.equal(await memory.salvarControlesCriador(controls), true);
+  assert.deepEqual(calls[0], [
+    'SET', 'bot-zap:persona:creator-controls', JSON.stringify({
+      ...controls, mutedSenders: ['5511999999999@s.whatsapp.net'],
+    }),
+  ]);
+  await memory.fechar();
+
+  const reloadedMemory = createMemory();
+  assert.deepEqual(await reloadedMemory.obterControlesCriador(), {
+    ...controls, mutedSenders: ['5511999999999@s.whatsapp.net'],
+  });
+  assert.deepEqual(calls[1], ['GET', 'bot-zap:persona:creator-controls']);
+  await reloadedMemory.fechar();
+});
+
 test('REST failures retain local history without throwing', async () => {
   const memory = criarMemoriaPersona({
     redisUrl: 'https://redis.example.com',

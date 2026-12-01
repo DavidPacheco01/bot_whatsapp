@@ -1,4 +1,5 @@
 import Redis from 'ioredis';
+import { sanitizeCreatorControls } from './creatorControls.js';
 
 const DEFAULT_REDIS_PREFIX = 'bot-zap:persona:';
 const DEFAULT_TTL_SECONDS = 86400;
@@ -151,6 +152,7 @@ export function criarMemoriaPersona({
   let revisionCounter = 0;
   let remote = null;
   let closePromise = null;
+  let localCreatorControls = null;
 
   if (redisUrl) {
     try {
@@ -332,6 +334,38 @@ export function criarMemoriaPersona({
     }
   }
 
+  const creatorControlsKey = `${redisPrefix}creator-controls`;
+
+  async function obterControlesCriador() {
+    if (localCreatorControls) return sanitizeCreatorControls(localCreatorControls);
+    if (!remote) {
+      localCreatorControls = sanitizeCreatorControls(null);
+      return sanitizeCreatorControls(localCreatorControls);
+    }
+    try {
+      const raw = await remote.command(['GET', creatorControlsKey]);
+      localCreatorControls = sanitizeCreatorControls(raw ? JSON.parse(raw) : null);
+      return sanitizeCreatorControls(localCreatorControls);
+    } catch {
+      console.warn('[memory] Redis creator-control read failed; using local defaults');
+      return sanitizeCreatorControls(null);
+    }
+  }
+
+  async function salvarControlesCriador(value) {
+    const controls = sanitizeCreatorControls(value);
+    if (controls.mutedSenders.length > 100) throw new RangeError('Too many muted senders');
+    localCreatorControls = controls;
+    if (!remote) return true;
+    try {
+      await remote.command(['SET', creatorControlsKey, JSON.stringify(controls)]);
+      return true;
+    } catch {
+      console.warn('[memory] Redis creator-control write failed; state remains local');
+      return false;
+    }
+  }
+
   async function fechar() {
     if (closePromise) return closePromise;
     const backend = remote;
@@ -343,5 +377,14 @@ export function criarMemoriaPersona({
     return closePromise;
   }
 
-  return { obterHistorico, adicionarMensagem, limparHistorico, obterHumor, salvarHumor, fechar };
+  return {
+    obterHistorico,
+    adicionarMensagem,
+    limparHistorico,
+    obterHumor,
+    salvarHumor,
+    obterControlesCriador,
+    salvarControlesCriador,
+    fechar,
+  };
 }

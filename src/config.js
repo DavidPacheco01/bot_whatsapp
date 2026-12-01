@@ -49,6 +49,7 @@ export const config = Object.freeze({
   redisPrefix: process.env.REDIS_PREFIX?.trim() || 'bot-zap:auth:',
   packName: process.env.PACK_NAME?.trim() || 'COMUNIDADE DEV',
   authorName: process.env.AUTHOR_NAME?.trim() || 'Bot',
+  milaCreatorPhoneNumber: (process.env.MILA_CREATOR_PHONE_NUMBER || '5596991480298').replace(/\D/g, ''),
   port: integerEnv('PORT', 7860, { min: 1, max: 65535 }),
   healthBindAddress: process.env.HEALTH_BIND_ADDRESS?.trim() || '0.0.0.0',
   healthToken: process.env.HEALTH_TOKEN?.trim() || '',

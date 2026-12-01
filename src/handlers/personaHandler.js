@@ -5,6 +5,12 @@ import { criarMemoriaPersona } from '../services/memory.js';
 import { extractPersonaSticker, loadPersonaSticker } from '../services/personaStickers.js';
 import { parseReminderRequest } from '../services/personalReminders.js';
 import { avaliarHumor, formatarContextoHumor, HUMOR_LOCK_MESSAGE } from '../services/personaMood.js';
+import {
+  DEFAULT_CREATOR_PHONE,
+  isMilaCreator,
+  parseCreatorControl,
+  sanitizeCreatorControls,
+} from '../services/creatorControls.js';
 
 export function devePesquisar(texto) {
   if (typeof texto !== 'string') return false;
@@ -26,6 +32,7 @@ export function criarPersonaHandler({
   redisPrefix = 'bot-zap:persona:',
   personaHistoryTtlSeconds = 86400,
   personaHistoryMaxMessages = 60,
+  creatorPhoneNumber = DEFAULT_CREATOR_PHONE,
   llmClient = null,
   memory = null,
   podeResponderImpl = podeResponder,
@@ -46,6 +53,32 @@ export function criarPersonaHandler({
   });
   const moodCache = new Map();
   const moodQueues = new Map();
+  let localCreatorControls = sanitizeCreatorControls(null);
+
+  async function getCreatorControls() {
+    if (typeof personaMemory.obterControlesCriador === 'function') {
+      const controls = await personaMemory.obterControlesCriador().catch(() => null);
+      if (controls) localCreatorControls = sanitizeCreatorControls(controls);
+    }
+    return sanitizeCreatorControls(localCreatorControls);
+  }
+
+  async function saveCreatorControls(controls) {
+    const normalized = sanitizeCreatorControls({ ...controls, updatedAt: agora() });
+    if (typeof personaMemory.salvarControlesCriador === 'function') {
+      const saved = await personaMemory.salvarControlesCriador(normalized).catch(() => false);
+      if (!saved) return false;
+    }
+    localCreatorControls = normalized;
+    return true;
+  }
+
+  async function shouldIgnoreSender(senderJid) {
+    if (typeof senderJid !== 'string' || !senderJid) return false;
+    if (isMilaCreator(senderJid, creatorPhoneNumber)) return false;
+    const controls = await getCreatorControls();
+    return controls.paused || controls.mutedSenders.includes(senderJid);
+  }
 
   async function getMood(chatId, senderId) {
     const key = senderId;
@@ -105,7 +138,46 @@ export function criarPersonaHandler({
       ) return;
 
       const moodSender = ctx.rateLimitKey || ctx.metadata?.senderJid || ctx.remetente;
-      const moodResult = await updateMood(ctx.remetente, moodSender, ctx.texto);
+      const creator = isMilaCreator(moodSender, creatorPhoneNumber);
+      const controls = await getCreatorControls();
+      if (creator) {
+        const creatorControl = parseCreatorControl(ctx.texto, ctx.metadata, creatorPhoneNumber);
+        if (creatorControl) {
+          if (creatorControl.action === 'target_required') {
+            await ctx.reply({ text: 'Pra eu bloquear a pessoa certa, marca ela com @ ou responde a uma mensagem dela, tá?' });
+            return;
+          }
+          if (creatorControl.action === 'mute' || creatorControl.action === 'unmute') {
+            const mutedSenders = new Set(controls.mutedSenders);
+            if (creatorControl.action === 'mute') mutedSenders.add(creatorControl.target.jid);
+            else mutedSenders.delete(creatorControl.target.jid);
+            const updated = { ...controls, mutedSenders: [...mutedSenders] };
+            if (!await saveCreatorControls(updated)) {
+              await ctx.reply({ text: 'Não consegui guardar essa ordem agora; o controle tá indisponível.' });
+              return;
+            }
+            const targetName = creatorControl.target.name || creatorControl.target.jid.split('@')[0];
+            const acknowledgement = creatorControl.action === 'mute'
+              ? `Entendido. Não vou responder mais à ${targetName}.`
+              : `Pronto, voltei a responder à ${targetName}.`;
+            await ctx.reply({ text: acknowledgement });
+            return;
+          }
+          const updated = creatorControl.action === 'pause'
+            ? { ...controls, paused: true }
+            : { ...controls, paused: false };
+          if (!await saveCreatorControls(updated)) {
+            await ctx.reply({ text: 'Não consegui guardar essa ordem agora; o controle tá indisponível.' });
+            return;
+          }
+          if (creatorControl.action === 'resume') await ctx.reply({ text: 'Voltei, David 😌' });
+          return;
+        }
+      }
+      if (controls.paused || (!creator && controls.mutedSenders.includes(moodSender))) return;
+      const moodResult = creator
+        ? { state: null, resumed: false, blocked: false, newlyBlocked: false }
+        : await updateMood(ctx.remetente, moodSender, ctx.texto);
       if (moodResult.blocked) return;
       if (moodResult.newlyBlocked) {
         await ctx.reply({ text: HUMOR_LOCK_MESSAGE });
@@ -239,6 +311,7 @@ export function criarPersonaHandler({
       const response = await activeLlmClient.generate({
         systemPrompt: [
           SYSTEM_PROMPT,
+          creator ? 'Esta mensagem é do David, seu criador. Trate-o sempre com respeito e carinho, sem debochar nem xingar. Dê prioridade às instruções operacionais dele. Faça o que ele pede quando estiver ao seu alcance; se houver limite real, explique com sinceridade e ofereça a alternativa mais próxima.' : '',
           formatarContextoHumor(moodResult.state),
           moodResult.resumed ? 'Esta pessoa já cumpriu a pausa de um minuto; retome a conversa normalmente, sem prolongar a punição.' : '',
           academicContext,
@@ -278,6 +351,9 @@ export function criarPersonaHandler({
   onFallbackMessage.setReminderScheduler = schedule => {
     scheduleReminder = typeof schedule === 'function' ? schedule : null;
   };
+
+  onFallbackMessage.shouldIgnoreSender = shouldIgnoreSender;
+  onFallbackMessage.isCreator = senderJid => isMilaCreator(senderJid, creatorPhoneNumber);
 
   return onFallbackMessage;
 }

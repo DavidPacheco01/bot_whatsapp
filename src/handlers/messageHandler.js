@@ -110,6 +110,7 @@ export function criarMessageHandler({
   maxLote = 15,
   botJids = [],
   messageCache,
+  shouldIgnoreSender = async () => false,
 }) {
   const sentMessageIds = createSentMessageIds();
   const recentBotMessageIds = new Set();
@@ -215,7 +216,7 @@ export function criarMessageHandler({
       sock,
       remetente: message.key.remoteJid,
       rateLimitKey: parser.normalizeJid(
-        message.key.participantAlt || metadata.senderJid || message.key.remoteJid,
+        message.key.participantAlt || metadata.senderJid || message.key.remoteJidAlt || message.key.remoteJid,
       ),
       mensagem: message,
       chave: message.key,
@@ -386,6 +387,12 @@ export function criarMessageHandler({
       ...baseMetadata,
       senderName: typeof message.pushName === 'string' ? message.pushName.slice(0, 50) : '',
       quotedText: quotedMessage ? parser.normalizarTexto(parser.obterTexto(quotedMessage)) : '',
+      quotedSenderJid: contextInfo.participant && !botJids.some(jid => parser.normalizeJid(jid) === parser.normalizeJid(contextInfo.participant))
+        ? parser.normalizeJid(contextInfo.participantAlt || contextInfo.participant)
+        : '',
+      targetMentions: (contextInfo.mentionedJid || [])
+        .filter(jid => !botJids.some(botJid => parser.normalizeJid(botJid) === parser.normalizeJid(jid)))
+        .map(parser.normalizeJid),
       isMentionedBot: baseMetadata.isMentionedBot ||
         contextInfo.mentionedJid?.some(jid =>
           botJids.some(botJid => parser.normalizeJid(jid) === parser.normalizeJid(botJid))
@@ -400,12 +407,19 @@ export function criarMessageHandler({
       const messageText = parser.normalizarTexto(parser.obterTexto(content)).slice(0, 400);
       if (!message.key.fromMe && messageText) {
         recentGroupMessages.delete(remoteJid);
-        recent.push({ senderName: metadata.senderName, text: messageText });
+        recent.push({ senderName: metadata.senderName, senderJid: parser.normalizeJid(message.key.participantAlt || message.key.participant || metadata.senderJid), text: messageText });
         recentGroupMessages.set(remoteJid, recent.slice(-MAX_RECENT_GROUP_MESSAGES));
         while (recentGroupMessages.size > MAX_RECENT_GROUPS) {
           recentGroupMessages.delete(recentGroupMessages.keys().next().value);
         }
       }
+    }
+    const senderIdentity = parser.normalizeJid(
+      message.key.participantAlt || metadata.senderJid || message.key.remoteJidAlt || remoteJid,
+    );
+    if (!message.key.fromMe && await shouldIgnoreSender(senderIdentity)) {
+      console.log('[msg] ignored by Mila creator control');
+      return;
     }
     const commandInfo = parser.extrairComando(metadata.textoLimpo);
     const directMedia = parser.obterMediaDireta(content);

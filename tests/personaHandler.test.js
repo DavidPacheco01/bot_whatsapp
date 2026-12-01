@@ -8,6 +8,7 @@ function createMemoryFake() {
   const historyOptions = [];
   const additions = [];
   const moods = new Map();
+  let creatorControls = { paused: false, mutedSenders: [], updatedAt: 0 };
   return {
     historyCalls,
     historyOptions,
@@ -23,6 +24,9 @@ function createMemoryFake() {
     },
     obterHumor: async (_chatId, senderId) => moods.get(senderId) || null,
     salvarHumor: async (_chatId, senderId, state) => moods.set(senderId, state),
+    obterControlesCriador: async () => ({ ...creatorControls, mutedSenders: [...creatorControls.mutedSenders] }),
+    salvarControlesCriador: async state => { creatorControls = state; return true; },
+    get creatorControls() { return creatorControls; },
   };
 }
 
@@ -276,6 +280,69 @@ test('stress pause ignores only that sender for one minute', async () => {
   now += 60_000;
   await call('sender-a', 'Mila, voltei');
   assert.equal(generated.length, 4);
+});
+
+test('creator is treated respectfully and identified in the system context', async () => {
+  const replies = [];
+  let generated;
+  const handler = criarPersonaHandler({
+    groqApiKey: 'test-key',
+    llmClient: { generate: async options => { generated = options; return 'Claro, David.'; } },
+    memory: createMemoryFake(),
+  });
+  await handler({
+    ...createContext(replies),
+    rateLimitKey: '5596991480298@s.whatsapp.net',
+    texto: 'Mila, me ajuda aqui',
+  });
+
+  assert.equal(replies[0].text, 'Claro, David.');
+  assert.match(generated.systemPrompt, /Esta mensagem é do David, seu criador/);
+  assert.doesNotMatch(generated.systemPrompt, /Estado atual com esta pessoa/);
+});
+
+test('creator pause is silent and blocks everyone until creator resumes', async () => {
+  const replies = [];
+  let generateCalls = 0;
+  const handler = criarPersonaHandler({
+    groqApiKey: 'test-key',
+    llmClient: { generate: async () => { generateCalls += 1; return 'Mila response'; } },
+    memory: createMemoryFake(),
+  });
+  const call = (sender, text) => handler({
+    ...createContext(replies), rateLimitKey: sender, texto: text,
+  });
+
+  await call('5596991480298@s.whatsapp.net', 'Mila, pare de falar');
+  assert.equal(replies.length, 0);
+  await call('5511999999999@s.whatsapp.net', 'Mila, oi');
+  assert.equal(generateCalls, 0);
+  await call('5596991480298@s.whatsapp.net', 'Mila, pode voltar a falar');
+  assert.deepEqual(replies.at(-1), { text: 'Voltei, David 😌' });
+  await call('5511999999999@s.whatsapp.net', 'Mila, oi');
+  assert.equal(generateCalls, 1);
+});
+
+test('creator mute persists, suppresses one sender, and can be explicitly released', async () => {
+  const replies = [];
+  const memory = createMemoryFake();
+  const handler = criarPersonaHandler({ memory });
+  const creator = '5596991480298@s.whatsapp.net';
+  const target = '5511999999999@s.whatsapp.net';
+  const control = (text, actionTarget) => handler({
+    ...createContext(replies), rateLimitKey: creator, texto: text,
+    metadata: { targetMentions: actionTarget ? [actionTarget] : [] },
+  });
+
+  await control('Mila, não responde mais', target);
+  assert.deepEqual(memory.creatorControls.mutedSenders, [target]);
+  assert.deepEqual(replies.at(-1), { text: 'Entendido. Não vou responder mais à 5511999999999.' });
+  assert.equal(await handler.shouldIgnoreSender(target), true);
+  assert.equal(await handler.shouldIgnoreSender(creator), false);
+
+  await control('Mila, volta a responder', target);
+  assert.deepEqual(memory.creatorControls.mutedSenders, []);
+  assert.equal(await handler.shouldIgnoreSender(target), false);
 });
 
 test('explains when both NVIDIA_API_KEY and GROQ_API_KEY are empty', async () => {

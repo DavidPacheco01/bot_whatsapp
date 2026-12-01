@@ -12,7 +12,7 @@ function makeSock() {
 
 const tick = () => new Promise(resolve => setTimeout(resolve, 50));
 
-function handlerSetup({ botJids = [], maxLote = 15, delayMs = 0, onFallbackMessage } = {}) {
+function handlerSetup({ botJids = [], maxLote = 15, delayMs = 0, onFallbackMessage, shouldIgnoreSender } = {}) {
   const commands = new Map();
   const calls = [];
   const fallbackCalls = [];
@@ -25,7 +25,7 @@ function handlerSetup({ botJids = [], maxLote = 15, delayMs = 0, onFallbackMessa
   });
   const sock = makeSock();
   const fila = new TaskQueue({ delayMs, maxBatchSize: maxLote });
-  const handler = criarMessageHandler({ sock, comandos: commands, fila, botJids, maxLote, onFallbackMessage });
+  const handler = criarMessageHandler({ sock, comandos: commands, fila, botJids, maxLote, onFallbackMessage, shouldIgnoreSender });
   return { handler, calls, fila, fallbackCalls };
 }
 
@@ -392,8 +392,37 @@ test('attaches a small recent group conversation window when Mila is called', as
   await handler({ type: 'notify', messages: [call] });
 
   assert.deepEqual(contexts[0].metadata.recentConversation, [{
-    senderName: 'Anny', text: 'A entrega do trabalho é amanhã às 23h59',
+    senderName: 'Anny', senderJid: '5511999999999@s.whatsapp.net', text: 'A entrega do trabalho é amanhã às 23h59',
   }]);
+});
+
+test('creator mute filter suppresses commands and persona routing for that sender', async () => {
+  const ignored = [];
+  let globallyPaused = false;
+  const { handler, calls, fallbackCalls } = handlerSetup({
+    shouldIgnoreSender: async jid => {
+      ignored.push(jid);
+      return globallyPaused || jid === '5511999999999@s.whatsapp.net';
+    },
+    onFallbackMessage: async ctx => fallbackCalls.push(ctx.texto),
+  });
+  await handler({ type: 'notify', messages: [{
+    key: { remoteJid: 'group@g.us', participant: '5511999999999@s.whatsapp.net', id: 'muted-command', fromMe: false },
+    message: { conversation: '!fig' },
+  }] });
+  await tick();
+
+  assert.deepEqual(ignored, ['5511999999999@s.whatsapp.net']);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(fallbackCalls, []);
+
+  globallyPaused = true;
+  await handler({ type: 'notify', messages: [{
+    key: { remoteJid: 'group@g.us', participant: '5511888888888@s.whatsapp.net', id: 'paused-command', fromMe: false },
+    message: { conversation: '!fig' },
+  }] });
+  await tick();
+  assert.deepEqual(calls, []);
 });
 
 test('does not call fallback when mentioning someone who is not the bot', async () => {

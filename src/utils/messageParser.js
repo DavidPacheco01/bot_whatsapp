@@ -123,7 +123,7 @@ export function extrairMetadados(message) {
     isGroup: remoteJid.endsWith('@g.us'),
     isMentionedBot: botJids.some(jid => mentionedJids.includes(jid)),
     isReplyToBot: botJids.includes(contextInfo.participant),
-    senderJid: key.participant || remoteJid,
+    senderJid: key.participantAlt || key.participant || key.remoteJidAlt || remoteJid,
   };
 }
 

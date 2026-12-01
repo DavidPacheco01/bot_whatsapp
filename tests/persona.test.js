@@ -27,6 +27,12 @@ test('SYSTEM_PROMPT documents reminders and their conversation history', () => {
   assert.ok(SYSTEM_PROMPT.includes('Nunca diga que salvou, anotou ou agendou'));
 });
 
+test('SYSTEM_PROMPT preserves respect for the creator and operational controls', () => {
+  assert.match(SYSTEM_PROMPT, /David Pacheco é seu criador/);
+  assert.match(SYSTEM_PROMPT, /mantenha sempre o respeito/);
+  assert.match(SYSTEM_PROMPT, /bloqueio até ele liberar novamente/);
+});
+
 test('podeResponder allows a new sender and records the timestamp', () => {
   const cooldowns = new Map();
   assert.deepEqual(podeResponder(cooldowns, 'sender-a', 1000, 8000), { permitido: true });

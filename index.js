@@ -56,6 +56,7 @@ try {
     personaHistoryMaxMessages: config.personaHistoryMaxMessages,
     personaHistoryTtlSeconds: config.personaHistoryTtlSeconds,
     personaRateLimitMs: config.personaRateLimitMs,
+    creatorPhoneNumber: config.milaCreatorPhoneNumber,
   });
   setFallbackMessageHandler(personaHandler);
   connection = startConnection({
@@ -64,6 +65,7 @@ try {
     fila,
     onStatusChange: status => health.setWhatsAppStatus(status),
     onReminderScheduler: schedule => personaHandler.setReminderScheduler(schedule),
+    shouldIgnoreSender: senderJid => personaHandler.shouldIgnoreSender(senderJid),
   });
 } catch (error) {
   console.error(`[app] Fatal startup error: ${error.message}`);

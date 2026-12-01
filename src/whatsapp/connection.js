@@ -91,7 +91,7 @@ async function pairSocket(sock, config) {
   console.log('========================================\n');
 }
 
-export function startConnection({ config, comandos, fila, onStatusChange, onReminderScheduler = () => {} }) {
+export function startConnection({ config, comandos, fila, onStatusChange, onReminderScheduler = () => {}, shouldIgnoreSender }) {
   let stopping = false;
   let attempts = 0;
   let reconnectTimer = null;
@@ -196,7 +196,15 @@ export function startConnection({ config, comandos, fila, onStatusChange, onRemi
         getMessage: async (key) => messageCache.get(key),
       });
       activeSocket = sock;
-      activeHandler = criarMessageHandler({ sock, comandos, fila, botJids, maxLote: config.maxBatchSize, messageCache });
+      activeHandler = criarMessageHandler({
+        sock,
+        comandos,
+        fila,
+        botJids,
+        maxLote: config.maxBatchSize,
+        messageCache,
+        shouldIgnoreSender,
+      });
 
       sock.ev.on('creds.update', () => {
         void auth.saveCreds().catch(error => {

@@ -90,6 +90,19 @@ test('metadata handles groups, lid senders, mentions and replies to bot', () => 
   });
 });
 
+test('metadata uses the alternate phone JID for creator identity when available', () => {
+  const message = {
+    key: {
+      remoteJid: 'group@g.us',
+      participant: '12345@lid',
+      participantAlt: '5596991480298@s.whatsapp.net',
+      remoteJidAlt: 'group-alt@g.us',
+    },
+    message: { conversation: 'Mila, oi' },
+  };
+  assert.equal(parser.extrairMetadados(message).senderJid, '5596991480298@s.whatsapp.net');
+});
+
 test('system, status and old-message filters are pure', () => {
   assert.equal(parser.ehMensagemSistema({ message: { protocolMessage: {} } }), true);
   assert.equal(parser.ehMensagemSistema({ message: { senderKeyDistributionMessage: {} } }), true);
